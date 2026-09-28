@@ -1,0 +1,185 @@
+# Autopilot MVP
+
+MVP do Autopilot: IA para cuidar da presença digital de empresas.
+
+## Stack
+- Next.js 16 (App Router, Turbopack) + React 19 + TypeScript
+- Supabase (Postgres + Auth + RLS) via `@supabase/ssr`
+- Vitest (testes unitários e de integração)
+
+## Rodar
+```bash
+npm install
+cp .env.example .env.local   # preencha com as chaves do Supabase e SITE_URL
+npm run dev
+```
+
+O Supabase é obrigatório: sem ele, as rotas protegidas respondem 503 (falha fechada).
+
+## Scripts
+| Comando | O que faz |
+|---|---|
+| `npm run dev` | Servidor de desenvolvimento |
+| `npm run build` | Build de produção |
+| `npm run lint` | ESLint (flat config, `eslint-config-next`) |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm test` | Testes unitários (sem rede) |
+| `npm run test:integration` | Testes contra o Supabase real e o app rodando (ver **Testes**) |
+
+## Variáveis de ambiente
+| Nome | Onde | Descrição |
+|---|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | browser + servidor | URL do projeto Supabase |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | browser + servidor | Publishable key (nunca a secret/service_role) |
+| `SITE_URL` | servidor | Origem pública do app, usada nos links de email. Obrigatória em produção |
+
+Nenhuma secret/service role key é usada pelo app.
+
+## Estrutura
+```
+app/
+  (marketing)/          landing (pública)
+  (auth)/               /login, /signup, /forgot-password, /reset-password + Server Actions
+  auth/                 route handlers: /auth/callback (PKCE), /auth/confirm (token_hash), /auth/signout
+  onboarding/           criação da primeira organização
+  (app)/                dashboard, marca, conteúdos, calendário, configurações (exigem organização)
+components/
+  app/                  componentes da área logada
+  auth/, onboarding/    formulários (useActionState)
+lib/
+  auth/                 sessão (getUser), redirect seguro, rotas públicas, validação, erros
+  organization/         organização atual, repositório (RLS), validação do onboarding
+  account/deletion.ts   regra de owner único para a futura exclusão de conta
+  brand/context.ts      contexto de marca derivado da organização atual
+  ai/                   engine (hoje determinística; provedor real em fase futura)
+  supabase/             clients server/browser, env e refresh de sessão do proxy
+types/database.ts       tipos gerados do schema real (`supabase gen types`) — não editar à mão
+types/domain.ts         uniões literais dos CHECK constraints (role, status, type…)
+supabase/migrations/    schema multi-tenant + RLS
+tests/unit, tests/integration
+proxy.ts                refresh de sessão e proteção de rotas (Next 16: antigo middleware)
+```
+
+## Autenticação (Fase 3)
+
+Fluxo: **cadastro → confirmação de email → login → sessão → organização atual → dashboard**.
+
+- **Clients:** browser (`lib/supabase/client.ts`), servidor (`lib/supabase/server.ts`) e proxy
+  (`lib/supabase/proxy.ts`), todos com a publishable key; o RLS sempre se aplica.
+- **Proxy:** renova a sessão e manda quem não tem sessão para `/login?next=<rota original>`.
+  Públicas: `/`, `/login`, `/signup`, `/forgot-password` e `/auth/*`. O resto exige sessão.
+- **Autorização:** o proxy usa `getClaims()` (rápido, verificação local do JWT). Layouts, páginas e
+  Server Actions usam `requireUser()` → `getUser()`, que consulta o servidor de Auth e rejeita sessões
+  encerradas. Com chaves assimétricas (ES256), só `getClaims()` aceitaria um token copiado antes do
+  logout até ele expirar (validado nos testes).
+- **`next`:** passa sempre por `safeNextPath()`. Só caminhos internos; rejeita URLs absolutas, `//`,
+  `\`, caracteres de controle e rotas de auth, inclusive depois da normalização de `.`/`..`.
+- **Callbacks:** `/auth/callback?code=` (PKCE, templates padrão do Supabase) e
+  `/auth/confirm?token_hash=&type=` (funciona mesmo abrindo o link em outro dispositivo).
+- **Logout:** `POST /auth/signout` (só mesma origem) revoga a sessão no Supabase e limpa os cookies.
+- **Recuperação de senha:** `/forgot-password` → email do Supabase → `/auth/callback?next=/reset-password`
+  → nova senha. A resposta não revela se o email tem conta. Trocar a senha encerra as outras sessões
+  do usuário (comportamento do Supabase, validado).
+- **Profile:** criado pelo trigger `on_auth_user_created` com o nome informado no cadastro.
+
+### Organização atual
+`getCurrentOrganization()` / `requireCurrentOrganization()` (`lib/organization/current.ts`), server-side:
+usuário verificado → `organization_members` (RLS) → organização + role. O cookie `autopilot_org`
+guarda só uma **preferência** para quem tiver várias organizações; ela só vale se o usuário for
+membro daquela organização. Sem organização, o usuário vai para `/onboarding`.
+
+### Regras desta fase (migration 0009)
+- **Limite:** cada usuário pode ser owner de **uma** organização. A RPC `create_organization`
+  recusa a segunda (`organization_limit_reached`, verificação serializada por usuário) e o app
+  mostra uma mensagem amigável. Vai mudar quando existir billing.
+- **Owner único:** um usuário que é o único owner de uma organização **não pode ser excluído**.
+  O trigger em `auth.users` bloqueia a exclusão (inclusive pelo painel), e a camada de serviço
+  (`lib/account/deletion.ts` → `assertAccountCanBeDeleted`) lista o que precisa ser resolvido
+  antes. O futuro fluxo de exclusão de conta deve: (1) chamar `assertAccountCanBeDeleted`;
+  (2) exigir transferência de posse ou exclusão de cada organização listada; (3) excluir o usuário
+  pelo backend, revogando as sessões antes.
+
+### Configuração manual no Supabase (painel)
+Não é possível alterar pela integração usada no desenvolvimento; configure em
+**Authentication → URL Configuration / Emails / Providers**:
+
+1. **Site URL:** `http://localhost:3000` em desenvolvimento; a URL de produção quando existir.
+2. **Redirect URLs:** `http://localhost:3000/**` e, depois, `https://<domínio de produção>/**`.
+   O Supabase só redireciona para URLs dessa lista (os links usam `/auth/callback?next=...`).
+3. **Confirm email:** manter **ligado** (hoje está ligado).
+4. **SMTP próprio (recomendado antes de usuários reais):** Authentication → Emails → SMTP Settings →
+   ativar *Custom SMTP* com host, porta, usuário, senha e remetente do seu provedor (Resend, Postmark,
+   SES…). O SMTP padrão do Supabase só entrega para membros da organização no Supabase e tem limite
+   de poucos emails por hora.
+5. **Opcional — links que funcionam em outro dispositivo:** em Emails → Templates, trocar
+   `{{ .ConfirmationURL }}` por
+   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email` (Confirm signup) e
+   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery&next=/reset-password`
+   (Reset password). Sem isso, o link precisa ser aberto no mesmo navegador (PKCE).
+6. **Leaked password protection** (alerta do advisor): Authentication → Providers → Email →
+   ativar a verificação de senhas vazadas (HaveIBeenPwned), se disponível no seu plano.
+
+## Banco (multi-tenant)
+Isolamento por `organization_id` com RLS: `auth.uid() → organization_members → organization_id`.
+Helpers `private.is_org_member()` / `private.has_org_role()` ficam num schema não exposto.
+Organizações são criadas pela RPC `public.create_organization()`, que também cria a
+membership `owner`, o `brand_profile` e as `organization_settings`.
+
+Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0009 aplicadas.
+
+### Migrations
+Os arquivos seguem o formato do Supabase CLI, `<versão>_<nome>.sql` (regex `^([0-9]+)_(.*)\.sql$`).
+A versão de cada arquivo é **exatamente** a registrada em `supabase_migrations.schema_migrations`
+no projeto remoto, e o `<nome>` mantém a numeração sequencial (`0001_initial`, `0002_brand`…).
+Assim `supabase db push` / `supabase migration list` reconhecem as migrations como já aplicadas.
+
+Ao criar uma migration nova:
+- via CLI: `npx supabase migration new 0010_descricao` (gera o timestamp) e `npx supabase db push`;
+- via MCP (`apply_migration` com nome `0010_descricao`): depois salvar o arquivo local com a versão
+  que o Supabase registrou (`list_migrations`) e conteúdo idêntico ao aplicado.
+
+Nunca renomeie nem edite uma migration já aplicada — corrija com uma migration nova.
+
+### Privilégios padrão (0006)
+Objetos novos criados por `postgres` nascem fechados: em `public`, tabelas, sequences e funções só
+dão acesso a `postgres`/`service_role`; nenhuma função nova (em qualquer schema, exceto `extensions`)
+é executável por `PUBLIC`. Toda migration deve conceder explicitamente o que `authenticated`
+precisa e habilitar RLS em toda tabela nova.
+
+### Aprovação de conteúdo (0007/0008)
+- `draft` e `review` são estados de trabalho: qualquer member cria, edita e apaga conteúdo neles.
+- `approved`, `rejected`, `scheduled` e `published` são decisões de owner/admin; só eles alteram
+  ou apagam conteúdo fora dos estados de trabalho.
+- `approved_by`/`approved_at` não são graváveis pelo cliente: o trigger
+  `private.enforce_content_approval` os preenche com `auth.uid()`/`now()` no momento da aprovação,
+  mantém a aprovação em `approved → scheduled → published` e a limpa ao voltar para
+  `draft`/`review`/`rejected`.
+- `scheduled`/`published` exigem aprovação prévia. Escritas do backend sem usuário
+  (service role, ex.: o futuro publicador) são confiáveis e não passam pelo trigger.
+
+Regenerar os tipos após mudar o schema:
+```bash
+npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema public > types/database.ts
+```
+
+## Testes
+- `npm test` — unitários: redirect seguro (open redirect), mapa de rotas, validações, seleção da
+  organização atual, slug.
+- `npm run test:integration` — contra o Supabase real e o app rodando:
+  - `tests/integration/supabase.test.ts`: anon, profile, primeira organização, limite, isolamento
+    entre organizações, bypass por `organization_id`, múltiplas organizações e role, owner único e
+    revogação de sessão.
+  - `tests/integration/app.test.ts`: HTTP de verdade. Os formulários são enviados como um navegador
+    sem JavaScript, então as Server Actions reais rodam: login, `next`, onboarding, dashboard com a
+    organização, cookie adulterado, recuperação e troca de senha, logout e replay de cookies.
+
+Para rodar a integração:
+1. Crie duas contas de teste **confirmadas** (Authentication → Users → Add user, com auto confirm).
+2. Crie `.env.test.local` (ignorado pelo git) com `TEST_APP_URL`, `TEST_USER_A_*` e `TEST_USER_B_*`
+   (modelo no fim de `.env.example`).
+3. `npm run build && npx next start -p 3100` e, em outro terminal, `npm run test:integration`.
+
+Os testes criam e apagam as próprias organizações; podem rodar quantas vezes quiser.
+
+## Próximo passo
+Fase 4: Brand Brain persistido (`brand_profiles`, `services`) a partir da organização atual.
