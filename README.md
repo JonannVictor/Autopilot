@@ -5,7 +5,8 @@ MVP do Autopilot: IA para cuidar da presença digital de empresas.
 ## Stack
 - Next.js 16 (App Router, Turbopack) + React 19 + TypeScript
 - Supabase (Postgres + Auth + RLS) via `@supabase/ssr`
-- Zod (validação dos formulários do Brand Brain)
+- Zod (validação dos formulários do Brand Brain e da saída da IA)
+- Claude via `@anthropic-ai/sdk` ("Preencher com IA" do Brand Brain)
 - Vitest (testes unitários e de integração)
 
 ## Rodar
@@ -33,6 +34,8 @@ O Supabase é obrigatório: sem ele, as rotas protegidas respondem 503 (falha fe
 | `NEXT_PUBLIC_SUPABASE_URL` | browser + servidor | URL do projeto Supabase |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | browser + servidor | Publishable key (nunca a secret/service_role) |
 | `SITE_URL` | servidor | Origem pública do app, usada nos links de email. Obrigatória em produção |
+| `ANTHROPIC_API_KEY` | servidor | Chave da API do Claude para "Preencher com IA". Sem ela, só o modo manual funciona |
+| `BRAND_ANALYSIS_MODEL` | servidor | Opcional. Modelo da extração (padrão `claude-opus-5`) |
 
 Nenhuma secret/service role key é usada pelo app.
 
@@ -54,7 +57,10 @@ lib/
   account/deletion.ts   regra de owner único para a futura exclusão de conta
   brand/                Brand Brain: tipos, validação (Zod), limites, repositório (RLS),
                         Brand Context (context.ts) e getBrandContext() (server.ts)
-  ai/                   tipos do contexto de IA + engine (hoje determinística; provedor real em fase futura)
+  brand/analysis.ts     "Preencher com IA": entrada, orquestração, erros amigáveis (sem React)
+  brand/extraction/     BrandExtraction: schema (Zod), prompt, modelo (interface + Claude), validação
+  research/             CompanyResearch: segurança de URL (SSRF), fetch seguro, HTML → texto, páginas
+  ai/                   tipos do contexto de IA, engine (determinística) e medição de gerações (custo)
   supabase/             clients server/browser, env e refresh de sessão do proxy
 types/database.ts       tipos gerados do schema real (`supabase gen types`) — não editar à mão
 types/domain.ts         uniões literais dos CHECK constraints (role, status, type…)
@@ -154,6 +160,53 @@ Fonte de verdade sobre a empresa, editada em `/brand` e persistida em `organizat
   Pipeline previsto: Brand Context → Strategy Engine → Content Engine. A prévia do JSON fica no fim
   de `/brand`.
 
+## Preencher com IA (Brand Brain)
+
+Em `/brand`, owners/admins escolhem **✨ Preencher com IA** ou **Preencher manualmente** (o formulário
+manual continua igual). Fluxo: site (obrigatório) + Instagram e informações adicionais (opcionais) →
+pesquisa → extração pela IA → validação → **revisão editável** → **Aprovar e salvar**. Nada é salvo
+antes da aprovação; descartar ou voltar não altera o Brand Brain.
+
+```
+INPUT → CompanyResearch (lib/research) → texto bruto → BrandExtraction (lib/brand/extraction)
+      → perfil estruturado → validação → revisão (components/brand) → approveBrandSuggestion → banco
+```
+
+- **Endpoint:** `POST /api/brand/analysis` (Route Handler; reutilizável pelo app mobile). Mesma ordem
+  de verificações das Server Actions: mesma origem → sessão → organização atual resolvida no servidor
+  → owner/admin. Responde NDJSON com as etapas (`preparing`, `researching`, `extracting`, `building`,
+  `finalizing`) e o resultado, para a UI mostrar progresso. Limite em memória por organização: 1 por
+  vez e 5 a cada 15 min (freio de custo, por instância).
+- **Pesquisa do site:** página inicial + até 3 páginas do mesmo site escolhidas pelos links (sobre,
+  serviços, produtos, contato). Nunca visita login, conta, carrinho, admin nem arquivos. Texto sem
+  scripts/estilos/menus, JSON-LD, meta tags, `theme-color`, cores do CSS e candidatos a logo, sem
+  dependências (regex + `node:http(s)`). Corpus enviado à IA: até 24 mil caracteres.
+- **SSRF (`lib/research/url-safety.ts`, `safe-fetch.ts`):** só `http`/`https`, portas 80/443, sem
+  credenciais na URL; bloqueia localhost, nomes internos (`.local`, `.internal`, metadata…), IPs
+  privados/loopback/link-local/CGNAT/multicast/reservados, IPv6 ULA/link-local e IPv4 embutido em IPv6
+  (mapped, NAT64, 6to4) em qualquer notação. O DNS é resolvido e verificado **no momento da conexão**
+  (lookup customizado): um nome público que aponte para IP interno (ou DNS rebinding) é recusado.
+  Redirects seguidos manualmente (máx. 3), cada destino revalidado, sem downgrade HTTPS→HTTP.
+  Timeout de 8 s por página, máx. 1,5 MB (após descompressão), só HTML.
+- **Instagram:** não há integração; o perfil é registrado só como informação do usuário e a revisão
+  avisa que o conteúdo não foi acessado.
+- **Extração:** uma chamada ao Claude (`claude-opus-5`, esforço médio) com saída estruturada no schema
+  `modelOutputSchema`. Cada valor vem com `source` (`website`/`user`/`inferred`), `confidence` e
+  `evidence` (trecho literal). O conteúdo do site é tratado como dado, não instrução.
+- **Validação anti-alucinação (`validate.ts`):** a evidência precisa existir no texto do site/nas
+  notas, senão o valor vira "inferido" com confiança baixa; cidade, nome, serviços, preços,
+  diferenciais e palavras proibidas sem evidência verificada são descartados; preço só com trecho que
+  contenha o número; inferências ficam com confiança ≤ 0,7; limites do Brand Brain aplicados; dados já
+  salvos são mantidos (e mostrados como "valor atual" quando a sugestão difere). Cores e logo vêm do
+  HTML, não do modelo.
+- **Revisão:** cada campo mostra a origem (site, você, sugerido pela IA, já cadastrado) e confiança
+  baixa; tudo é editável; serviços podem ser desmarcados. **Aprovar e salvar** chama
+  `approveBrandSuggestion`, que usa a mesma validação (`parseBrandBrainForm` + schema de serviços) e
+  os mesmos repositórios (RLS) do modo manual, sem duplicar serviços já cadastrados.
+- **Custo:** cada chamada gera um registro (`lib/ai/generations.ts`: modelo, tokens, custo estimado,
+  duração, sucesso/erro), hoje em log estruturado (`[ai] generation`). Não existe tabela
+  `ai_generations`; um `GenerationRecorder` de banco pode substituir o de log sem mudar o fluxo.
+
 ## Banco (multi-tenant)
 Isolamento por `organization_id` com RLS: `auth.uid() → organization_members → organization_id`.
 Helpers `private.is_org_member()` / `private.has_org_role()` ficam num schema não exposto.
@@ -205,7 +258,9 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
 ## Testes
 - `npm test` — unitários: redirect seguro (open redirect), mapa de rotas, validações, seleção da
   organização atual, slug, validação do Brand Brain e de serviços (URLs, cores, preços, listas,
-  tamanhos), leitura das linhas do banco, `buildBrandContext` e permissões por role.
+  tamanhos), leitura das linhas do banco, `buildBrandContext` e permissões por role; e, para
+  "Preencher com IA" (sem rede nem modelo): SSRF (`url-safety.test.ts`: URLs, DNS, redirects,
+  limites) e pesquisa/extração/validação com modelo falso (`brand-analysis.test.ts`).
 - `npm run test:integration` — contra o Supabase real e o app rodando:
   - `tests/integration/supabase.test.ts`: anon, profile, primeira organização, limite, isolamento
     entre organizações, bypass por `organization_id`, múltiplas organizações e role, owner único e
@@ -219,6 +274,12 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   - `tests/integration/brand-app.test.ts`: `/brand` por HTTP: salvar e recarregar, validação no
     servidor, `organization_id` adulterado, serviços, member recusado (inclusive reenviando ações
     capturadas de outra página) e usuário de outra organização.
+  - `tests/integration/brand-analysis-app.test.ts`: "Preencher com IA" por HTTP: origem, sessão,
+    member, URLs maliciosas, payload arbitrário, análise sem salvar, aprovação com dados editados,
+    recarregar, sem duplicar serviços, `organization_id` adulterado e outra organização. A aprovação
+    usa o id da Server Action no build (`.next/server/server-reference-manifest.json`), então o app
+    precisa estar servindo o build atual. A análise completa com site e modelo reais só roda com
+    `TEST_BRAND_ANALYSIS_URL` definido e `ANTHROPIC_API_KEY` no app.
 
 Para rodar a integração:
 1. Crie duas contas de teste **confirmadas** (Authentication → Users → Add user, com auto confirm).
@@ -231,4 +292,5 @@ quantas vezes quiser. As contas de teste **não podem ser donas de organizaçõe
 for owner de outra organização, os testes param sem apagar nada.
 
 ## Próximo passo
-IA real consumindo o `BrandContext` (Brand Context → Strategy Engine → Content Engine).
+Tabela `ai_generations` (com RLS) para persistir o custo de cada geração; depois, IA real consumindo
+o `BrandContext` (Brand Context → Strategy Engine → Content Engine).

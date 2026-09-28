@@ -14,11 +14,15 @@ export function ColorListInput({
   initial,
   error,
   onChange,
+  idPrefix = 'field',
 }: {
   initial: BrandColor[];
   error?: string;
   onChange?: () => void;
+  /** Prefix of the element ids, for pages with two forms sharing field names. */
+  idPrefix?: string;
 }) {
+  const labelId = `${idPrefix}-colors-label`;
   const [rows, setRows] = useState<Row[]>(() => initial.map((color, key) => ({ ...color, key })));
   const nextKey = useRef(initial.length);
   const mounted = useRef(false);
@@ -37,11 +41,11 @@ export function ColorListInput({
 
   return (
     <div className="field">
-      <span className="field-label" id="field-colors-label">
+      <span className="field-label" id={labelId}>
         Cores da marca
       </span>
       {rows.length === 0 && <span className="hint">Nenhuma cor cadastrada.</span>}
-      <ul className="color-list" aria-labelledby="field-colors-label">
+      <ul className="color-list" aria-labelledby={labelId}>
         {rows.map((row, index) => (
           <li className="color-row" key={row.key}>
             <input

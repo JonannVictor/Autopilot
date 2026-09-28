@@ -10,6 +10,7 @@ import type { FormState } from '@/lib/auth/form-state';
 import {
   createService,
   deleteService,
+  listServices,
   RecordNotWritableError,
   setServiceActive,
   updateBrandProfile,
@@ -20,6 +21,7 @@ import {
   parseServiceForm,
   parseServiceIdForm,
   parseServiceStatusForm,
+  parseSuggestedServicesForm,
   type BrandBrainField,
   type ServiceField,
 } from '@/lib/brand/validation';
@@ -73,6 +75,51 @@ export async function saveBrandBrain(
 
   refresh();
   return { message: 'Brand Brain salvo.' };
+}
+
+/**
+ * "Aprovar e salvar" of the AI suggestion. The browser sends what the user
+ * reviewed and edited — untrusted like any form — so it goes through exactly
+ * the manual Brand Brain validation (plus the service schema for each kept
+ * service) and the same guards. Services whose name already exists are not
+ * duplicated. Nothing from the analysis is saved before this action runs.
+ */
+export async function approveBrandSuggestion(_prev: FormState, formData: FormData): Promise<FormState> {
+  const auth = await authorizeBrandEditor();
+  if ('error' in auth) return { error: auth.error };
+  const { organizationId, supabase } = auth.editor;
+
+  const parsed = parseBrandBrainForm(formData);
+  const services = parseSuggestedServicesForm(formData);
+  if (!parsed.ok || !services.ok) {
+    return {
+      error: parsed.ok && !services.ok ? services.error : INVALID,
+      fieldErrors: { ...(parsed.ok ? {} : parsed.fieldErrors), ...(services.ok ? {} : services.fieldErrors) },
+    };
+  }
+
+  let created = 0;
+  try {
+    await updateOrganizationDetails(supabase, organizationId, parsed.organization);
+    await updateBrandProfile(supabase, organizationId, parsed.profile);
+
+    const known = new Set(
+      (await listServices(supabase, organizationId)).map((service) => service.name.toLocaleLowerCase('pt-BR')),
+    );
+    for (const service of services.data) {
+      const key = service.name.toLocaleLowerCase('pt-BR');
+      if (known.has(key)) continue;
+      await createService(supabase, organizationId, service);
+      known.add(key);
+      created++;
+    }
+  } catch (error) {
+    return { error: writeError('approve brand suggestion', error) };
+  }
+
+  refresh();
+  const servicesNote = created === 0 ? '' : created === 1 ? ' 1 serviço adicionado.' : ` ${created} serviços adicionados.`;
+  return { message: `Brand Brain salvo.${servicesNote}` };
 }
 
 export async function createServiceAction(

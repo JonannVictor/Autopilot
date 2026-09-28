@@ -263,3 +263,59 @@ export function parseServiceStatusForm(formData: FormData): Parsed<{ id: string;
 export function parseServiceIdForm(formData: FormData): Parsed<string> {
   return parseId(formData);
 }
+
+// -----------------------------------------------------------------------------
+// Services approved from an AI suggestion ("Preencher com IA")
+// -----------------------------------------------------------------------------
+
+/** Most services created by one approval. */
+export const MAX_SUGGESTED_SERVICES = 20;
+
+export type SuggestedServicesResult =
+  | { ok: true; data: ServiceInput[] }
+  | { ok: false; error: string; fieldErrors: Record<string, string> };
+
+/**
+ * Parallel `service_name` / `service_description` / `service_price` fields,
+ * one entry per suggested service; `service_include` lists the indexes the
+ * user kept. Each kept service passes the same schema as the manual form.
+ * Field errors are keyed `service_<index>_<field>`.
+ */
+export function parseSuggestedServicesForm(formData: FormData): SuggestedServicesResult {
+  const names = readStrings(formData, 'service_name');
+  const descriptions = readStrings(formData, 'service_description');
+  const prices = readStrings(formData, 'service_price');
+  if (names.length !== descriptions.length || names.length !== prices.length || names.length > MAX_SUGGESTED_SERVICES) {
+    return { ok: false, error: 'Serviços inválidos.', fieldErrors: {} };
+  }
+
+  const included = new Set<number>();
+  for (const raw of readStrings(formData, 'service_include')) {
+    const index = Number(raw);
+    if (!Number.isInteger(index) || index < 0 || index >= names.length) {
+      return { ok: false, error: 'Serviços inválidos.', fieldErrors: {} };
+    }
+    included.add(index);
+  }
+
+  const data: ServiceInput[] = [];
+  const fieldErrors: Record<string, string> = {};
+  for (const index of [...included].sort((a, b) => a - b)) {
+    const result = serviceSchema.safeParse({
+      name: names[index],
+      description: descriptions[index],
+      price: prices[index],
+      active: true,
+    });
+    if (result.success) {
+      data.push(result.data);
+    } else {
+      for (const [field, message] of Object.entries(serviceErrors(result.error))) {
+        fieldErrors[`service_${index}_${field}`] ??= message;
+      }
+    }
+  }
+
+  if (Object.keys(fieldErrors).length > 0) return { ok: false, error: 'Revise os serviços destacados.', fieldErrors };
+  return { ok: true, data };
+}

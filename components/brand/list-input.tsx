@@ -18,6 +18,8 @@ type ListInputProps = {
   error?: string;
   /** Called after the list changes (hidden inputs do not fire input events). */
   onChange?: () => void;
+  /** Prefix of the element ids, for pages with two forms sharing field names. */
+  idPrefix?: string;
 };
 
 const sameItem = (a: string, b: string) => a.toLocaleLowerCase('pt-BR') === b.toLocaleLowerCase('pt-BR');
@@ -38,11 +40,12 @@ export function ListInput({
   splitOnComma,
   error,
   onChange,
+  idPrefix = 'field',
 }: ListInputProps) {
   const [items, setItems] = useState(initial);
   const [draft, setDraft] = useState('');
   const mounted = useRef(false);
-  const id = `field-${name}`;
+  const id = `${idPrefix}-${name}`;
   const describedBy = error ? `${id}-error` : `${id}-hint`;
   const full = items.length >= limit.items;
 

@@ -1,3 +1,4 @@
+import { BrandAutofill } from '@/components/brand/brand-autofill';
 import { BrandBrainForm } from '@/components/brand/brand-brain-form';
 import { ServicesPanel } from '@/components/brand/services-panel';
 import { GAP_LABELS } from '@/lib/brand/context';
@@ -20,6 +21,33 @@ export default async function BrandPage() {
     getBrandContext(),
   ]);
   const { score, missing } = context.completeness;
+
+  const manual = (
+    <>
+      <BrandBrainForm
+        version={`${organization.updated_at}|${profileRow?.updated_at ?? ''}`}
+        canEdit={canEdit}
+        organization={{
+          name: organization.name,
+          segment: organization.segment ?? '',
+          city: organization.city ?? '',
+          description: organization.description ?? '',
+        }}
+        profile={toBrandProfile(profileRow)}
+      />
+
+      <ServicesPanel services={services} canEdit={canEdit} />
+
+      <details className="card context-preview">
+        <summary>Contexto estruturado para a IA</summary>
+        <p className="hint">
+          Exatamente o que os módulos de estratégia e conteúdo vão receber desta organização. Só dados cadastrados aqui;
+          nada é inventado.
+        </p>
+        <pre>{JSON.stringify(context, null, 2)}</pre>
+      </details>
+    </>
+  );
 
   return (
     <main className="main">
@@ -58,28 +86,12 @@ export default async function BrandPage() {
           </div>
         )}
 
-        <BrandBrainForm
-          version={`${organization.updated_at}|${profileRow?.updated_at ?? ''}`}
-          canEdit={canEdit}
-          organization={{
-            name: organization.name,
-            segment: organization.segment ?? '',
-            city: organization.city ?? '',
-            description: organization.description ?? '',
-          }}
-          profile={toBrandProfile(profileRow)}
-        />
-
-        <ServicesPanel services={services} canEdit={canEdit} />
-
-        <details className="card context-preview">
-          <summary>Contexto estruturado para a IA</summary>
-          <p className="hint">
-            Exatamente o que os módulos de estratégia e conteúdo vão receber desta organização. Só dados cadastrados
-            aqui; nada é inventado.
-          </p>
-          <pre>{JSON.stringify(context, null, 2)}</pre>
-        </details>
+        {canEdit ? (
+          // "Preencher com IA" first; the manual Brand Brain stays available underneath.
+          <BrandAutofill>{manual}</BrandAutofill>
+        ) : (
+          manual
+        )}
       </div>
     </main>
   );

@@ -5,10 +5,12 @@ type FieldProps = {
   label: string;
   error?: string;
   multiline?: boolean;
+  /** Prefix of the element ids, for pages with two forms sharing field names. */
+  idPrefix?: string;
 } & React.InputHTMLAttributes<HTMLInputElement>;
 
-export function Field({ name, label, error, multiline, ...inputProps }: FieldProps) {
-  const id = `field-${name}`;
+export function Field({ name, label, error, multiline, idPrefix = 'field', ...inputProps }: FieldProps) {
+  const id = `${idPrefix}-${name}`;
   const describedBy = error ? `${id}-error` : undefined;
 
   return (

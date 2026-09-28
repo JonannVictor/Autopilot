@@ -249,7 +249,7 @@ function BrandBrainFields({
   );
 }
 
-function LogoField({ initial, error }: { initial: string; error?: string }) {
+export function LogoField({ initial, error, idPrefix }: { initial: string; error?: string; idPrefix?: string }) {
   const [url, setUrl] = useState(initial);
   const preview = isHttpsUrl(url.trim()) ? url.trim() : null;
 
@@ -257,6 +257,7 @@ function LogoField({ initial, error }: { initial: string; error?: string }) {
     <div className="logo-field">
       <Field
         name="logo_url"
+        idPrefix={idPrefix}
         label="URL do logo"
         type="url"
         inputMode="url"
