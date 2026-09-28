@@ -5,6 +5,7 @@ MVP do Autopilot: IA para cuidar da presença digital de empresas.
 ## Stack
 - Next.js 16 (App Router, Turbopack) + React 19 + TypeScript
 - Supabase (Postgres + Auth + RLS) via `@supabase/ssr`
+- Zod (validação dos formulários do Brand Brain)
 - Vitest (testes unitários e de integração)
 
 ## Rodar
@@ -46,12 +47,14 @@ app/
 components/
   app/                  componentes da área logada
   auth/, onboarding/    formulários (useActionState)
+  brand/                formulário do Brand Brain, listas, cores, serviços
 lib/
   auth/                 sessão (getUser), redirect seguro, rotas públicas, validação, erros
-  organization/         organização atual, repositório (RLS), validação do onboarding
+  organization/         organização atual, repositório (RLS), validação do onboarding, roles
   account/deletion.ts   regra de owner único para a futura exclusão de conta
-  brand/context.ts      contexto de marca derivado da organização atual
-  ai/                   engine (hoje determinística; provedor real em fase futura)
+  brand/                Brand Brain: tipos, validação (Zod), limites, repositório (RLS),
+                        Brand Context (context.ts) e getBrandContext() (server.ts)
+  ai/                   tipos do contexto de IA + engine (hoje determinística; provedor real em fase futura)
   supabase/             clients server/browser, env e refresh de sessão do proxy
 types/database.ts       tipos gerados do schema real (`supabase gen types`) — não editar à mão
 types/domain.ts         uniões literais dos CHECK constraints (role, status, type…)
@@ -111,13 +114,45 @@ Não é possível alterar pela integração usada no desenvolvimento; configure 
    ativar *Custom SMTP* com host, porta, usuário, senha e remetente do seu provedor (Resend, Postmark,
    SES…). O SMTP padrão do Supabase só entrega para membros da organização no Supabase e tem limite
    de poucos emails por hora.
-5. **Opcional — links que funcionam em outro dispositivo:** em Emails → Templates, trocar
-   `{{ .ConfirmationURL }}` por
-   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email` (Confirm signup) e
-   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery&next=/reset-password`
-   (Reset password). Sem isso, o link precisa ser aberto no mesmo navegador (PKCE).
+5. **Templates de email (recomendado):** em Emails → Templates, cole o HTML versionado em
+   `supabase/templates/` e ajuste o assunto:
+   - *Confirm signup* → `confirmation.html`, assunto `Confirme seu email no Autopilot`;
+   - *Reset password* → `recovery.html`, assunto `Redefina sua senha do Autopilot`.
+
+   Os templates são em português, com a marca do Autopilot, e apontam para
+   `{{ .SiteURL }}/auth/confirm?token_hash=...` (funciona mesmo abrindo o link em outro dispositivo ou
+   navegador). O template padrão do Supabase usa `{{ .ConfirmationURL }}` (PKCE), que só funciona no
+   mesmo navegador do cadastro. O remetente ("Supabase Auth") e o rodapé do Supabase só mudam com
+   SMTP próprio (item 4).
 6. **Leaked password protection** (alerta do advisor): Authentication → Providers → Email →
    ativar a verificação de senhas vazadas (HaveIBeenPwned), se disponível no seu plano.
+
+## Brand Brain (Fase 4)
+
+Fonte de verdade sobre a empresa, editada em `/brand` e persistida em `organizations`
+(nome, segmento, cidade, descrição), `brand_profiles` (1:1) e `services`.
+
+- **Página `/brand`:** carrega tudo no servidor a partir da organização atual. Se o `brand_profile`
+  não existir, é criado para owner/admin (`ensureBrandProfile`). Um só formulário salva empresa +
+  identidade + persona + objetivos + identidade visual; serviços têm formulários próprios
+  (criar, editar, ativar/desativar, excluir). Indicador de alterações não salvas, aviso ao sair da
+  página, feedback de sucesso/erro, loading (`loading.tsx`) e estados vazios.
+- **Member:** vê tudo em modo leitura; os formulários de escrita não aparecem.
+- **Server Actions** (`app/(app)/brand/actions.ts`): sessão (`getUser`) → organização atual resolvida no
+  servidor → `canEditBrand(role)` → validação Zod → escrita com o client do usuário (RLS). O
+  `organization_id` nunca vem do formulário. Sem service role.
+- **Validação:** `lib/brand/validation.ts` (servidor, obrigatória); limites em `lib/brand/limits.ts`
+  (usados também pelos inputs). A migration 0010 repete os limites como CHECK no banco, para
+  escritas diretas pela Data API.
+- **Tipos:** linhas persistidas (`types/database.ts`, via `lib/brand/types.ts`) → domínio
+  (`BrandProfile`, `Service`: camelCase, jsonb já interpretado) → contexto de IA
+  (`BrandContext` em `lib/ai/types.ts`).
+- **Brand Context:** `getBrandContext()` (`lib/brand/server.ts`) monta, para a organização atual,
+  organização + brand profile + serviços **ativos** + configurações (autonomia, frequência) +
+  completude. Não chama nenhum modelo. Dados ausentes ficam `null`/`[]`, nunca inventados.
+  `loadBrandContext(client, orgId)` é a versão testável (RLS: só organizações do usuário).
+  Pipeline previsto: Brand Context → Strategy Engine → Content Engine. A prévia do JSON fica no fim
+  de `/brand`.
 
 ## Banco (multi-tenant)
 Isolamento por `organization_id` com RLS: `auth.uid() → organization_members → organization_id`.
@@ -125,7 +160,7 @@ Helpers `private.is_org_member()` / `private.has_org_role()` ficam num schema n�
 Organizações são criadas pela RPC `public.create_organization()`, que também cria a
 membership `owner`, o `brand_profile` e as `organization_settings`.
 
-Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0009 aplicadas.
+Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0010 aplicadas.
 
 ### Migrations
 Os arquivos seguem o formato do Supabase CLI, `<versão>_<nome>.sql` (regex `^([0-9]+)_(.*)\.sql$`).
@@ -146,6 +181,11 @@ dão acesso a `postgres`/`service_role`; nenhuma função nova (em qualquer sche
 é executável por `PUBLIC`. Toda migration deve conceder explicitamente o que `authenticated`
 precisa e habilitar RLS em toda tabela nova.
 
+### Limites do Brand Brain (0010)
+CHECKs de tamanho e formato em `organizations` (segmento, cidade, descrição), `brand_profiles`
+(textos, número de itens e tamanho total dos arrays, persona/cores em bytes, logo só `https://`) e
+`services.description`. Os limites do app (`lib/brand/limits.ts`) são iguais ou mais rígidos.
+
 ### Aprovação de conteúdo (0007/0008)
 - `draft` e `review` são estados de trabalho: qualquer member cria, edita e apaga conteúdo neles.
 - `approved`, `rejected`, `scheduled` e `published` são decisões de owner/admin; só eles alteram
@@ -164,7 +204,8 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
 
 ## Testes
 - `npm test` — unitários: redirect seguro (open redirect), mapa de rotas, validações, seleção da
-  organização atual, slug.
+  organização atual, slug, validação do Brand Brain e de serviços (URLs, cores, preços, listas,
+  tamanhos), leitura das linhas do banco, `buildBrandContext` e permissões por role.
 - `npm run test:integration` — contra o Supabase real e o app rodando:
   - `tests/integration/supabase.test.ts`: anon, profile, primeira organização, limite, isolamento
     entre organizações, bypass por `organization_id`, múltiplas organizações e role, owner único e
@@ -172,6 +213,12 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   - `tests/integration/app.test.ts`: HTTP de verdade. Os formulários são enviados como um navegador
     sem JavaScript, então as Server Actions reais rodam: login, `next`, onboarding, dashboard com a
     organização, cookie adulterado, recuperação e troca de senha, logout e replay de cookies.
+  - `tests/integration/brand.test.ts`: Brand Brain por role (owner/admin editam, member só lê),
+    outra organização sem acesso, CRUD e isolamento de serviços, CHECKs do banco e
+    `loadBrandContext` (só a organização pedida, só serviços ativos).
+  - `tests/integration/brand-app.test.ts`: `/brand` por HTTP: salvar e recarregar, validação no
+    servidor, `organization_id` adulterado, serviços, member recusado (inclusive reenviando ações
+    capturadas de outra página) e usuário de outra organização.
 
 Para rodar a integração:
 1. Crie duas contas de teste **confirmadas** (Authentication → Users → Add user, com auto confirm).
@@ -179,7 +226,9 @@ Para rodar a integração:
    (modelo no fim de `.env.example`).
 3. `npm run build && npx next start -p 3100` e, em outro terminal, `npm run test:integration`.
 
-Os testes criam e apagam as próprias organizações; podem rodar quantas vezes quiser.
+Os testes criam e apagam as próprias organizações (todas chamadas `Org A …`/`Org B …`); podem rodar
+quantas vezes quiser. As contas de teste **não podem ser donas de organizações reais**: se uma delas
+for owner de outra organização, os testes param sem apagar nada.
 
 ## Próximo passo
-Fase 4: Brand Brain persistido (`brand_profiles`, `services`) a partir da organização atual.
+IA real consumindo o `BrandContext` (Brand Context → Strategy Engine → Content Engine).

@@ -1,1 +1,86 @@
-import {brandContextFromOrganization} from '@/lib/brand/context';import {requireCurrentOrganization} from '@/lib/organization/current';export default async function Brand(){const {organization}=await requireCurrentOrganization();const brand=brandContextFromOrganization(organization);return <main className="main"><div className="top"><div><div className="eyebrow">BRAND BRAIN</div><h1 className="title">Minha marca</h1><div className="sub">O contexto que a IA usa antes de tomar decisões.</div></div></div><div className="card form"><div className="field"><label>Empresa</label><input defaultValue={brand.companyName}/></div><div className="field"><label>Segmento</label><input defaultValue={brand.segment}/></div><div className="field"><label>Descrição</label><textarea defaultValue={brand.description}/></div><div className="field"><label>Público</label><input defaultValue={brand.audience}/></div><div className="field"><label>Objetivo</label><input defaultValue={brand.objective}/></div><div className="field"><label>Tom de voz</label><input defaultValue={brand.tone}/></div><button className="btn primary">Salvar Brand Brain</button></div></main>}
+import { BrandBrainForm } from '@/components/brand/brand-brain-form';
+import { ServicesPanel } from '@/components/brand/services-panel';
+import { GAP_LABELS } from '@/lib/brand/context';
+import { ensureBrandProfile, getBrandProfile, listServices, toBrandProfile } from '@/lib/brand/repository';
+import { getBrandContext } from '@/lib/brand/server';
+import { requireCurrentOrganization } from '@/lib/organization/current';
+import { canEditBrand } from '@/lib/organization/roles';
+import { createClient } from '@/lib/supabase/server';
+
+export default async function BrandPage() {
+  // Organization and role come from the server-side membership, never from the URL.
+  const { organization, role } = await requireCurrentOrganization();
+  const canEdit = canEditBrand(role);
+  const supabase = await createClient();
+
+  const [profileRow, services, context] = await Promise.all([
+    // Owners/admins get the brand profile created if it is missing; members only read.
+    canEdit ? ensureBrandProfile(supabase, organization.id) : getBrandProfile(supabase, organization.id),
+    listServices(supabase, organization.id),
+    getBrandContext(),
+  ]);
+  const { score, missing } = context.completeness;
+
+  return (
+    <main className="main">
+      <div className="top">
+        <div>
+          <div className="eyebrow">BRAND BRAIN</div>
+          <h1 className="title">Minha marca</h1>
+          <div className="sub">O contexto que a IA usa antes de tomar decisões.</div>
+        </div>
+      </div>
+
+      <div className="brand-page">
+        <div className="card completeness">
+          <div className="completeness-head">
+            <span className="label">Brand Brain preenchido</span>
+            <strong>{score}%</strong>
+          </div>
+          <div className="progress" role="progressbar" aria-valuenow={score} aria-valuemin={0} aria-valuemax={100}>
+            <span style={{ width: `${score}%` }} />
+          </div>
+          {missing.length > 0 && (
+            <div className="completeness-missing">
+              <span className="label">Falta:</span>
+              {missing.map((gap) => (
+                <span className="pill" key={gap}>
+                  {GAP_LABELS[gap]}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {!canEdit && (
+          <div className="alert info" role="note">
+            Você pode consultar o Brand Brain, mas somente proprietários e administradores podem alterá-lo.
+          </div>
+        )}
+
+        <BrandBrainForm
+          version={`${organization.updated_at}|${profileRow?.updated_at ?? ''}`}
+          canEdit={canEdit}
+          organization={{
+            name: organization.name,
+            segment: organization.segment ?? '',
+            city: organization.city ?? '',
+            description: organization.description ?? '',
+          }}
+          profile={toBrandProfile(profileRow)}
+        />
+
+        <ServicesPanel services={services} canEdit={canEdit} />
+
+        <details className="card context-preview">
+          <summary>Contexto estruturado para a IA</summary>
+          <p className="hint">
+            Exatamente o que os módulos de estratégia e conteúdo vão receber desta organização. Só dados cadastrados
+            aqui; nada é inventado.
+          </p>
+          <pre>{JSON.stringify(context, null, 2)}</pre>
+        </details>
+      </div>
+    </main>
+  );
+}

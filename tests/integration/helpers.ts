@@ -31,15 +31,31 @@ export async function signIn(credentials: Credentials) {
   return { client, user: data.user, session: data.session };
 }
 
-/** Deletes every organization the user owns (owners may delete via RLS). Keeps tests re-runnable. */
+/** Every organization created by the integration tests is named "Org A …" or "Org B …". */
+export const TEST_ORGANIZATION_NAME = /^Org [AB] /;
+
+/**
+ * Deletes every organization the user owns (owners may delete via RLS). Keeps tests re-runnable.
+ * Refuses to touch organizations the tests did not create: if a test account
+ * owns a real organization, the run stops instead of destroying its data.
+ */
 export async function deleteOwnedOrganizations(client: Client, userId: string) {
   const { data, error } = await client
     .from('organization_members')
-    .select('organization_id')
+    .select('organization_id, organization:organizations(name)')
     .eq('user_id', userId)
     .eq('role', 'owner');
   if (error) throw error;
-  const ids = (data ?? []).map((row) => row.organization_id);
+  const rows = data ?? [];
+  const foreign = rows.filter((row) => !TEST_ORGANIZATION_NAME.test(row.organization?.name ?? ''));
+  if (foreign.length > 0) {
+    const names = foreign.map((row) => row.organization?.name ?? row.organization_id).join(', ');
+    throw new Error(
+      `Test account owns non-test organizations (${names}). Refusing to delete them: ` +
+        'use dedicated test accounts that own nothing real.',
+    );
+  }
+  const ids = rows.map((row) => row.organization_id);
   if (ids.length === 0) return;
   const { error: deleteError } = await client.from('organizations').delete().in('id', ids);
   if (deleteError) throw deleteError;
@@ -134,21 +150,44 @@ function hiddenInputs(html: string): [string, string][] {
     ]);
 }
 
+/** HTML of the form with the given id (forms are never nested). */
+function formHtml(html: string, formId: string): string {
+  const match = html.match(new RegExp(`<form\\b[^>]*\\bid="${formId}"[^>]*>([\\s\\S]*?)</form>`));
+  if (!match) throw new Error(`Form #${formId} not found in the page.`);
+  return match[1];
+}
+
+export type FormFields = Record<string, string | string[]>;
+
 /**
- * Submits the page's Server Action form the way a browser without JavaScript
- * does (progressive enhancement): GET the page, copy React's hidden action
- * fields, POST multipart form data to the same URL.
+ * Hidden fields of a page's form (React's Server Action fields plus the form's
+ * own hidden inputs). Without `formId`, every hidden input of the page.
  */
-export async function submitForm(path: string, jar: CookieJar, fields: Record<string, string>) {
+export async function readFormFields(path: string, jar: CookieJar, formId?: string): Promise<[string, string][]> {
   const page = await appFetch(path, { jar });
   if (page.status !== 200) throw new Error(`GET ${path} returned ${page.status} (${redirectPath(page)})`);
   const html = await page.text();
+  return hiddenInputs(formId ? formHtml(html, formId) : html);
+}
 
+/** POSTs multipart form data like a browser without JavaScript. `fields` override hidden fields of the same name. */
+export async function postForm(path: string, jar: CookieJar, hidden: [string, string][], fields: FormFields) {
   const form = new FormData();
-  for (const [name, value] of hiddenInputs(html)) {
+  for (const [name, value] of hidden) {
     if (name && !(name in fields)) form.append(name, value);
   }
-  for (const [name, value] of Object.entries(fields)) form.append(name, value);
-
+  for (const [name, value] of Object.entries(fields)) {
+    for (const item of Array.isArray(value) ? value : [value]) form.append(name, item);
+  }
   return appFetch(path, { jar, method: 'POST', body: form });
+}
+
+/**
+ * Submits the page's Server Action form the way a browser without JavaScript
+ * does (progressive enhancement): GET the page, copy React's hidden action
+ * fields, POST multipart form data to the same URL. Pages with several forms
+ * need `formId`.
+ */
+export async function submitForm(path: string, jar: CookieJar, fields: FormFields, formId?: string) {
+  return postForm(path, jar, await readFormFields(path, jar, formId), fields);
 }

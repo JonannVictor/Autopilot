@@ -104,6 +104,41 @@ export async function createOrganization(client: Client, input: CreateOrganizati
   throw new Error('Could not generate a unique slug for the organization.');
 }
 
+export type OrganizationDetailsInput = Pick<Organization, 'name' | 'segment' | 'city' | 'description'>;
+
+/**
+ * Updates the company fields of an organization (the slug is kept). RLS only
+ * lets owners/admins update; a blocked update affects zero rows, reported as
+ * OrganizationNotWritableError.
+ */
+export async function updateOrganizationDetails(
+  client: Client,
+  organizationId: string,
+  input: OrganizationDetailsInput,
+): Promise<Organization> {
+  const { data, error } = await client
+    .from('organizations')
+    .update({
+      name: input.name,
+      segment: input.segment || null,
+      city: input.city || null,
+      description: input.description || null,
+    })
+    .eq('id', organizationId)
+    .select('*')
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new OrganizationNotWritableError();
+  return data;
+}
+
+export class OrganizationNotWritableError extends Error {
+  constructor() {
+    super('organization_not_writable');
+    this.name = 'OrganizationNotWritableError';
+  }
+}
+
 /** Normalizes a company name into a slug accepted by the organizations.slug check. */
 export function slugify(value: string): string {
   return value
