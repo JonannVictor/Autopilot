@@ -1,12 +1,13 @@
-// Guard against repeated AI analyses (each one costs money): per organization,
-// one at a time and at most MAX_PER_WINDOW per WINDOW_MS. In-memory, so it is
-// per server instance — a cost brake, not a billing control. A shared store
-// (database or Redis) replaces it when billing exists.
+// Guard against repeated AI generations (each one costs money): per
+// organization, one at a time and at most `max` per `windowMs`. In-memory, so
+// it is per server instance — a cost brake, not a billing control. A shared
+// store (database or Redis) replaces it when billing exists. Each feature has
+// its own limiter (Brand Brain analysis, strategy generation…).
 
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_PER_WINDOW = 5;
 
-export function createAnalysisLimiter({ windowMs = WINDOW_MS, max = MAX_PER_WINDOW, now = () => Date.now() } = {}) {
+export function createGenerationLimiter({ windowMs = WINDOW_MS, max = MAX_PER_WINDOW, now = () => Date.now() } = {}) {
   const started = new Map<string, number[]>();
   const running = new Set<string>();
 
@@ -31,4 +32,9 @@ export function createAnalysisLimiter({ windowMs = WINDOW_MS, max = MAX_PER_WIND
   };
 }
 
-export const analysisLimiter = createAnalysisLimiter();
+export type GenerationLimiter = ReturnType<typeof createGenerationLimiter>;
+
+/** "Preencher com IA" of the Brand Brain. */
+export const brandAnalysisLimiter = createGenerationLimiter();
+/** Strategy Engine. */
+export const strategyLimiter = createGenerationLimiter();

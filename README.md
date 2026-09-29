@@ -56,11 +56,13 @@ app/
   (auth)/               /login, /signup, /forgot-password, /reset-password + Server Actions
   auth/                 route handlers: /auth/callback (PKCE), /auth/confirm (token_hash), /auth/signout
   onboarding/           criação da primeira organização
-  (app)/                dashboard, marca, conteúdos, calendário, configurações (exigem organização)
+  (app)/                dashboard, marca, estratégia, conteúdos, calendário, configurações (exigem organização)
+  api/                  /api/brand/analysis e /api/strategy/generate (NDJSON com progresso)
 components/
   app/                  componentes da área logada
   auth/, onboarding/    formulários (useActionState)
   brand/                formulário do Brand Brain, listas, cores, serviços
+  strategy/             geração (progresso), rascunho editável, visualização da estratégia
 lib/
   auth/                 sessão (getUser), redirect seguro, rotas públicas, validação, erros
   organization/         organização atual, repositório (RLS), validação do onboarding, roles
@@ -69,10 +71,12 @@ lib/
                         Brand Context (context.ts) e getBrandContext() (server.ts)
   brand/analysis.ts     "Preencher com IA": entrada, orquestração, erros amigáveis (sem React)
   brand/extraction/     BrandExtraction: schema (Zod), prompt, chamada via AI Router, validação
+  strategy/             Strategy Engine: prompt, schema, validação, prontidão do Brand Brain, repositório (RLS),
+                        estratégia ativa (server.ts)
   research/             CompanyResearch: segurança de URL (SSRF), fetch seguro, HTML → texto, páginas
   ai/                   camada de IA: tarefas, catálogo de modelos, AI Router, AIService (fallback),
-                        providers (anthropic/openai/google), medição de gerações (custo);
-                        tipos do Brand Context e engine determinística
+                        providers (anthropic/openai/google), medição de gerações (custo), limite por
+                        organização (limiter.ts); tipos do Brand Context e conteúdo provisório (engine.ts)
   supabase/             clients server/browser, env e refresh de sessão do proxy
 types/database.ts       tipos gerados do schema real (`supabase gen types`) — não editar à mão
 types/domain.ts         uniões literais dos CHECK constraints (role, status, type…)
@@ -187,7 +191,7 @@ INPUT → CompanyResearch (lib/research) → texto bruto → BrandExtraction (li
 - **Endpoint:** `POST /api/brand/analysis` (Route Handler; reutilizável pelo app mobile). Mesma ordem
   de verificações das Server Actions: mesma origem → sessão → organização atual resolvida no servidor
   → owner/admin. Responde NDJSON com as etapas (`preparing`, `researching`, `extracting`, `building`,
-  `finalizing`) e o resultado, para a UI mostrar progresso. Limite em memória por organização: 1 por
+  `finalizing`) e o resultado, para a UI mostrar progresso. Limite em memória por organização (`lib/ai/limiter.ts`): 1 por
   vez e 5 a cada 15 min (freio de custo, por instância).
 - **Pesquisa do site:** página inicial + até 3 páginas do mesmo site escolhidas pelos links (sobre,
   serviços, produtos, contato). Nunca visita login, conta, carrinho, admin nem arquivos. Texto sem
@@ -223,6 +227,50 @@ INPUT → CompanyResearch (lib/research) → texto bruto → BrandExtraction (li
   `ai_generations` (`lib/ai/generations-store.ts`) quando `SUPABASE_SECRET_KEY` está configurada.
   Falhar ao registrar nunca quebra a análise. As features só conhecem a interface
   `GenerationRecorder`, nunca SQL.
+
+## Strategy Engine (Fase 5)
+
+Transforma o Brand Brain na estratégia de conteúdo que o Autopilot segue: **objetivo**, **posicionamento**,
+**3 a 5 pilares** (descrição, percentual, ideias de temas e serviços que cada um divulga) e o **papel de cada
+formato** (post, story, reel) para um ciclo de 4 semanas. Página `/strategy`.
+
+```
+Brand Context → prontidão → AI Router (marketing_strategy) → validação → rascunho → revisão/edição → ativação
+```
+
+- **Prontidão (`lib/strategy/readiness.ts`):** sem saber o que a empresa faz (descrição ou contexto) e para
+  quem (público ou persona), a geração é recusada (`409 incomplete_brand`) e a UI aponta o que falta. Serviços,
+  objetivos, tom de voz e diferenciais são recomendados, não obrigatórios.
+- **Endpoint:** `POST /api/strategy/generate` (NDJSON: `preparing`, `planning`, `validating`, `saving`).
+  Verificações: mesma origem → sessão → organização atual resolvida no servidor → owner/admin → prontidão →
+  provider disponível → limite por organização (1 por vez, 5 a cada 15 min). O corpo é ignorado: tudo vem do
+  Brand Brain, lido como o usuário (RLS). Cancelar a geração antes do fim não salva nada.
+- **IA:** tarefa `marketing_strategy` (complexidade `complex`, esforço médio) pelo AIService; a estratégia não
+  importa provider nem SDK. O Brand Context vai no prompt como dado (`<brand_context>`), sem ids nem identidade
+  visual. Cada tentativa vira um registro em `ai_generations` (`feature: strategy_generation`).
+- **Validação (`lib/strategy/validate.ts`):** limites de tamanho; pilares duplicados descartados e no máximo 5
+  (menos de 3 utilizáveis = resposta inválida); percentuais normalizados para inteiros que somam 100; serviços
+  só se forem **serviços ativos** do Brand Brain (comparação sem acento/caixa; o resto é removido com aviso);
+  pilares, temas e frases com **palavras proibidas** são removidos; a participação de cada formato vem da
+  frequência semanal configurada, nunca do modelo. Avisos da IA e da validação ficam em `generation_meta`.
+- **Ciclo de vida:** a geração salva um **rascunho** (o rascunho anterior vai para o histórico). O
+  owner/admin revisa e edita (objetivo, resumo, pilares, temas, serviços, papel dos formatos) e **ativa**; a
+  estratégia ativa anterior é arquivada na mesma transação. Estratégia ativa não é editada: mudar significa
+  gerar/editar uma nova versão. Members só leem. O dashboard mostra a estratégia ativa, e
+  `getCurrentStrategy()` (`lib/strategy/server.ts`) é o que a Content Engine vai consumir.
+- **Server Actions** (`app/(app)/strategy/actions.ts`): sessão → organização atual → `canManageStrategy` →
+  validação (`lib/strategy/validation.ts`: 3 a 5 pilares, percentuais inteiros somando 100, limites) → escrita
+  com o client do usuário. O `strategy_id` do formulário só é usado junto com a organização do servidor.
+
+### content_strategies (0013)
+- Só owners/admins criam e alteram (members mantêm `SELECT`).
+- `version` é atribuída pelo banco (trigger, serializada por organização): o valor enviado pelo cliente é ignorado.
+- Ciclo de vida (trigger, para escritas de usuário): estratégia nova nasce `draft`; só rascunho é editado ou
+  ativado; `active` só pode ir para `archived` sem mudar o conteúdo; `archived` é final.
+- `public.activate_content_strategy(id)` (SECURITY INVOKER, respeita RLS): arquiva a ativa e ativa o rascunho
+  numa transação. Estratégia de outra organização ou de quem é member responde "não encontrada".
+- CHECKs de tamanho em objetivo, resumo, pilares (≤ 8, ≤ 16 KB), formatos, frequência, `generation_meta` e
+  período (≤ 92 dias). Os limites do app (`lib/strategy/constants.ts`) são iguais ou mais rígidos.
 
 ## Camada de IA (`lib/ai`)
 
@@ -269,7 +317,7 @@ Helpers `private.is_org_member()` / `private.has_org_role()` ficam num schema n�
 Organizações são criadas pela RPC `public.create_organization()`, que também cria a
 membership `owner`, o `brand_profile` e as `organization_settings`.
 
-Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0012 aplicadas.
+Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0013 aplicadas.
 
 ### Migrations
 Os arquivos seguem o formato do Supabase CLI, `<versão>_<nome>.sql` (regex `^([0-9]+)_(.*)\.sql$`).
@@ -328,7 +376,10 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   "Preencher com IA" (sem rede nem modelo): SSRF (`url-safety.test.ts`: URLs, DNS, redirects,
   limites) e pesquisa/extração/validação com provider falso atrás do Router (`brand-analysis.test.ts`);
   camada de IA (`ai-router.test.ts`): routing por complexidade, providers sem chave, fallback, erros
-  controlados, registros, secrets fora do client e adapters OpenAI/Google/Anthropic com `fetch` falso.
+  controlados, registros, secrets fora do client e adapters OpenAI/Google/Anthropic com `fetch` falso;
+  Strategy Engine (`strategy.test.ts`): prontidão, prompt, validação da resposta (limites, palavras
+  proibidas, serviços conhecidos, percentuais), geração com provider falso atrás do Router, erros,
+  formulário do rascunho e leitura das linhas.
 - `npm run test:integration` — contra o Supabase real e o app rodando:
   - `tests/integration/supabase.test.ts`: anon, profile, primeira organização, limite, isolamento
     entre organizações, bypass por `organization_id`, múltiplas organizações e role, owner único e
@@ -342,6 +393,11 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   - `tests/integration/brand-app.test.ts`: `/brand` por HTTP: salvar e recarregar, validação no
     servidor, `organization_id` adulterado, serviços, member recusado (inclusive reenviando ações
     capturadas de outra página) e usuário de outra organização.
+  - `tests/integration/strategy.test.ts`: regras da 0013 com o Supabase real: versões, ciclo de vida,
+    ativação atômica, member só lê, isolamento entre organizações, CHECKs e anon.
+  - `tests/integration/strategy-app.test.ts`: `/api/strategy/generate` (origem, sessão, member, Brand Brain
+    incompleto) e as Server Actions de `/strategy` por HTTP (validação, salvar, ativar, descartar, member e
+    id de outra organização). A geração real só roda com `TEST_STRATEGY_GENERATION=1` e uma chave de IA no app.
   - `tests/integration/brand-analysis-app.test.ts`: "Preencher com IA" por HTTP: origem, sessão,
     member, URLs maliciosas, payload arbitrário, análise sem salvar, aprovação com dados editados,
     recarregar, sem duplicar serviços, `organization_id` adulterado e outra organização. A aprovação
@@ -360,4 +416,5 @@ quantas vezes quiser. As contas de teste **não podem ser donas de organizaçõe
 for owner de outra organização, os testes param sem apagar nada.
 
 ## Próximo passo
-IA real consumindo o `BrandContext` (Brand Context → Strategy Engine → Content Engine).
+Content Engine: gerar conteúdos (`content_items`) a partir da estratégia ativa (`getCurrentStrategy()`),
+substituindo o conteúdo provisório de `lib/ai/engine.ts`.

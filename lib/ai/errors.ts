@@ -58,3 +58,18 @@ export const FALLBACK_CODES: ReadonlySet<AIErrorCode> = new Set<AIErrorCode>([
   'timeout',
   'invalid_output',
 ]);
+
+/** What an AI failure means for the user, the same for every feature. */
+export type AIFailureKind = 'not_configured' | 'busy' | 'ai_failed';
+
+/**
+ * Collapses an AIError (after any fallback) into what the user can act on: no
+ * AI in this environment (no key, or every key rejected), every provider busy,
+ * or the AI failed this time.
+ */
+export function classifyAIFailure(error: AIError): AIFailureKind {
+  const codes = error.code === 'all_providers_failed' ? error.attempts.map((attempt) => attempt.code) : [error.code];
+  if (error.code === 'no_provider_available' || codes.every((code) => code === 'not_configured')) return 'not_configured';
+  if (codes.every((code) => code === 'rate_limited')) return 'busy';
+  return 'ai_failed';
+}

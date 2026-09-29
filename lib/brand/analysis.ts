@@ -7,7 +7,7 @@
 // approve Server Action). Nothing is persisted here.
 
 import { z } from 'zod';
-import { AIError } from '@/lib/ai/errors';
+import { AIError, classifyAIFailure } from '@/lib/ai/errors';
 import type { AIService } from '@/lib/ai/service';
 import { researchCompany, ResearchError, type CompanyResearch } from '@/lib/research/company-research';
 import type { FetchedPage } from '@/lib/research/safe-fetch';
@@ -151,13 +151,8 @@ export const ANALYSIS_ERROR_MESSAGES: Record<AnalysisErrorCode, string> = {
 export function analysisErrorCode(error: unknown): AnalysisErrorCode {
   if (error instanceof ResearchError) return error.reason;
   if (error instanceof UnsafeUrlError) return 'blocked_url';
-  if (error instanceof AIError) {
-    // After a fallback, the message reflects what happened to every provider.
-    const codes = error.code === 'all_providers_failed' ? error.attempts.map((attempt) => attempt.code) : [error.code];
-    if (error.code === 'no_provider_available' || codes.every((code) => code === 'not_configured')) return 'not_configured';
-    if (codes.every((code) => code === 'rate_limited')) return 'busy';
-    return 'ai_failed';
-  }
+  // After a fallback, the message reflects what happened to every provider.
+  if (error instanceof AIError) return classifyAIFailure(error);
   if (error instanceof ExtractionError) return 'ai_failed';
   return 'unexpected';
 }

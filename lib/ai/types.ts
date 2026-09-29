@@ -52,13 +52,6 @@ export type BrandContextGap =
   | 'logo'
   | 'context';
 
-export type Strategy = {
-  objective: string;
-  pillars: { name: string; percentage: number }[];
-  formats: { post: number; story: number; reel: number };
-  weeklyFrequency: { posts: number; stories: number; reels: number };
-};
-
 export type GeneratedContent = {
   type: 'post' | 'story' | 'reel';
   title: string;

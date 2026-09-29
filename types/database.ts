@@ -580,6 +580,32 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      activate_content_strategy: {
+        Args: { p_strategy_id: string }
+        Returns: {
+          created_at: string
+          created_by: string | null
+          formats: Json
+          frequency: Json
+          generation_meta: Json
+          id: string
+          objective: string
+          organization_id: string
+          period_end: string | null
+          period_start: string | null
+          pillars: Json
+          status: string
+          strategy_context: string | null
+          updated_at: string
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "content_strategies"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       create_organization: {
         Args: {
           p_city?: string

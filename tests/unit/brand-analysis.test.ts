@@ -8,7 +8,7 @@ import { combineRecorders, estimateCostUsd, toGenerationRow, type AiGenerationRe
 import type { AIProvider } from '@/lib/ai/providers/types';
 import { createAIService } from '@/lib/ai/service';
 import { analysisErrorCode, analyzeCompany, normalizeInstagramHandle, parseAnalysisInput } from '@/lib/brand/analysis';
-import { createAnalysisLimiter } from '@/lib/brand/analysis-limit';
+import { createGenerationLimiter } from '@/lib/ai/limiter';
 import { ExtractionError } from '@/lib/brand/extraction/model';
 import { buildExtractionUserMessage } from '@/lib/brand/extraction/prompt';
 import type { ModelOutput } from '@/lib/brand/extraction/schema';
@@ -556,7 +556,7 @@ describe('parseSuggestedServicesForm', () => {
 describe('analysis limiter', () => {
   it('allows one analysis at a time and a few per window, per organization', () => {
     let now = 0;
-    const limiter = createAnalysisLimiter({ windowMs: 1000, max: 2, now: () => now });
+    const limiter = createGenerationLimiter({ windowMs: 1000, max: 2, now: () => now });
     const first = limiter.acquire('a');
     expect(first).not.toBeNull();
     expect(limiter.acquire('a')).toBeNull(); // still running

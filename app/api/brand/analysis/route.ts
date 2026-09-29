@@ -9,8 +9,8 @@
 // chosen by the AI Router (lib/ai): this route never names a provider.
 
 import { NextResponse, type NextRequest } from 'next/server';
+import { brandAnalysisLimiter } from '@/lib/ai/limiter';
 import { getAIService } from '@/lib/ai/server';
-import { analysisLimiter } from '@/lib/brand/analysis-limit';
 import {
   ANALYSIS_ERROR_MESSAGES,
   analysisErrorCode,
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
   }
 
   const organizationId = current.organization.id;
-  const release = analysisLimiter.acquire(organizationId);
+  const release = brandAnalysisLimiter.acquire(organizationId);
   if (!release) return errorResponse(429, 'busy', ANALYSIS_ERROR_MESSAGES.busy);
 
   // Existing Brand Brain, read as the user (RLS): merged into the suggestion, never overwritten silently.

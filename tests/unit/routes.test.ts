@@ -10,6 +10,8 @@ describe('isPublicPath', () => {
   it.each([
     '/dashboard',
     '/brand',
+    '/strategy',
+    '/api/strategy/generate',
     '/content',
     '/calendar',
     '/settings',
