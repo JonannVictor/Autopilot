@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:integration": "vitest run --config vitest.integration.config.mts"
+    "test:integration": "vitest run --config vitest.integration.config.mts",
+    "test:live": "vitest run --config vitest.live.config.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.129.0",
