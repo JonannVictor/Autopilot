@@ -3,8 +3,8 @@
 //
 // - POST /api/brand/analysis: origin, session, role, input and SSRF checks run
 //   for real. The full analysis (real website + real model) only runs when
-//   TEST_BRAND_ANALYSIS_URL is set and the app has ANTHROPIC_API_KEY; without a
-//   key the endpoint must answer "not configured" — and never save anything.
+//   TEST_BRAND_ANALYSIS_URL is set and the app has an AI provider key; without
+//   any key the endpoint must answer "not configured" — and never save anything.
 // - Approval: the approveBrandSuggestion Server Action is posted like a
 //   browser without JavaScript (its id comes from the build's
 //   server-reference-manifest), with the data a user reviewed and edited.
@@ -173,8 +173,11 @@ describe.skipIf(!appConfigured)('App: Preencher com IA', () => {
       const before = toBrandProfile(await getBrandProfile(a.client, orgA.id));
       const response = await analyze(jarA, { website: 'https://example.com.br' });
       if (response.status === 503) {
-        // No ANTHROPIC_API_KEY on the app: the feature says so instead of failing obscurely.
-        expect((await response.json()).code).toBe('not_configured');
+        // No AI provider key on the app: the router has no route, and the feature says so
+        // instead of failing obscurely — without naming keys or providers to the client.
+        const body = await response.json();
+        expect(body.code).toBe('not_configured');
+        expect(JSON.stringify(body)).not.toMatch(/API_KEY|anthropic|openai|google|gemini|claude/i);
       } else {
         expect(response.headers.get('content-type')).toContain('ndjson');
         await response.text();

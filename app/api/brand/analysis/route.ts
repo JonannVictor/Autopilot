@@ -5,10 +5,11 @@
 //
 // Same guards as the Brand Brain Server Actions: same-origin request → session
 // → current organization resolved on the server → owner/admin. The URL it
-// fetches is user input: see lib/research/url-safety.ts (SSRF).
+// fetches is user input: see lib/research/url-safety.ts (SSRF). The model is
+// chosen by the AI Router (lib/ai): this route never names a provider.
 
 import { NextResponse, type NextRequest } from 'next/server';
-import { getGenerationRecorder } from '@/lib/ai/generations-store';
+import { getAIService } from '@/lib/ai/server';
 import { analysisLimiter } from '@/lib/brand/analysis-limit';
 import {
   ANALYSIS_ERROR_MESSAGES,
@@ -17,15 +18,16 @@ import {
   parseAnalysisInput,
   type AnalysisErrorCode,
 } from '@/lib/brand/analysis';
-import { createAnthropicExtractionModel } from '@/lib/brand/extraction/anthropic';
+import { BRAND_ANALYSIS_ROUTE } from '@/lib/brand/extraction/service';
 import type { ExistingBrand } from '@/lib/brand/extraction/validate';
 import { getBrandProfile, listServices, toBrandProfile } from '@/lib/brand/repository';
 import { getCurrentOrganization } from '@/lib/organization/current';
 import { canEditBrand } from '@/lib/organization/roles';
 import { createClient } from '@/lib/supabase/server';
 
-// Site research (a few seconds) + one model call (up to ~90 s).
-export const maxDuration = 120;
+// Site research (a few seconds) + the model call: up to ~90 s per provider,
+// and up to 3 providers when the router has to fall back.
+export const maxDuration = 300;
 
 const MAX_BODY_BYTES = 20_000;
 
@@ -56,8 +58,11 @@ export async function POST(request: NextRequest) {
   const input = parseAnalysisInput(body);
   if (!input.ok) return errorResponse(400, 'invalid', 'Revise os campos destacados.', { fieldErrors: input.fieldErrors });
 
-  const model = createAnthropicExtractionModel();
-  if (!model) return errorResponse(503, 'not_configured', ANALYSIS_ERROR_MESSAGES.not_configured);
+  // No provider with an API key for this task: report it before spending anything.
+  const ai = getAIService();
+  if (ai.plan(BRAND_ANALYSIS_ROUTE).candidates.length === 0) {
+    return errorResponse(503, 'not_configured', ANALYSIS_ERROR_MESSAGES.not_configured);
+  }
 
   const organizationId = current.organization.id;
   const release = analysisLimiter.acquire(organizationId);
@@ -94,8 +99,7 @@ export async function POST(request: NextRequest) {
           organizationId,
           userId: current.user.id,
           existing,
-          model,
-          recorder: getGenerationRecorder(),
+          ai,
           signal: request.signal,
           onStage: (stage) => send({ type: 'stage', stage }),
         });

@@ -6,7 +6,8 @@ MVP do Autopilot: IA para cuidar da presença digital de empresas.
 - Next.js 16 (App Router, Turbopack) + React 19 + TypeScript
 - Supabase (Postgres + Auth + RLS) via `@supabase/ssr`
 - Zod (validação dos formulários do Brand Brain e da saída da IA)
-- Claude via `@anthropic-ai/sdk` ("Preencher com IA" do Brand Brain)
+- Camada de IA multi-provider (`lib/ai`): AI Router + providers Anthropic (`@anthropic-ai/sdk`),
+  OpenAI e Google (REST via `fetch`, sem SDK extra) — ver **Camada de IA**
 - Vitest (testes unitários e de integração)
 
 ## Rodar
@@ -34,9 +35,16 @@ O Supabase é obrigatório: sem ele, as rotas protegidas respondem 503 (falha fe
 | `NEXT_PUBLIC_SUPABASE_URL` | browser + servidor | URL do projeto Supabase |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | browser + servidor | Publishable key (nunca a secret/service_role) |
 | `SITE_URL` | servidor | Origem pública do app, usada nos links de email. Obrigatória em produção |
-| `ANTHROPIC_API_KEY` | servidor | Chave da API do Claude para "Preencher com IA". Sem ela, só o modo manual funciona |
-| `BRAND_ANALYSIS_MODEL` | servidor | Opcional. Modelo da extração (padrão `claude-opus-5`) |
+| `ANTHROPIC_API_KEY` | servidor | Opcional. Habilita o provider Anthropic (Claude) no AI Router |
+| `OPENAI_API_KEY` | servidor | Opcional. Habilita o provider OpenAI no AI Router |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | servidor | Opcional. Habilita o provider Google (Gemini) no AI Router |
+| `AI_PROVIDER_ORDER` | servidor | Opcional. Preferência global de providers, ex.: `anthropic,openai,google` |
+| `BRAND_ANALYSIS_MODEL` | servidor | Opcional. Fixa o primeiro modelo do Brand Brain (precisa estar em `lib/ai/models.ts`) |
 | `SUPABASE_SECRET_KEY` | servidor | Só para gravar `ai_generations` (`lib/supabase/admin.ts`, server-only). Sem ela, o custo vai apenas para o log |
+
+Nenhuma chave de IA é obrigatória: o app sobe sem elas, e um provider sem chave é tratado como
+indisponível pelo Router. Sem nenhuma, "Preencher com IA" responde "não disponível neste ambiente" e o
+modo manual segue normal. Chaves de IA nunca usam o prefixo `NEXT_PUBLIC_`.
 
 A secret/service role key só é usada em `lib/supabase/admin.ts` (`server-only`) para gravar
 `ai_generations`. Todo o resto — inclusive o Brand Brain — roda como o usuário, sob RLS.
@@ -60,9 +68,11 @@ lib/
   brand/                Brand Brain: tipos, validação (Zod), limites, repositório (RLS),
                         Brand Context (context.ts) e getBrandContext() (server.ts)
   brand/analysis.ts     "Preencher com IA": entrada, orquestração, erros amigáveis (sem React)
-  brand/extraction/     BrandExtraction: schema (Zod), prompt, modelo (interface + Claude), validação
+  brand/extraction/     BrandExtraction: schema (Zod), prompt, chamada via AI Router, validação
   research/             CompanyResearch: segurança de URL (SSRF), fetch seguro, HTML → texto, páginas
-  ai/                   tipos do contexto de IA, engine (determinística) e medição de gerações (custo)
+  ai/                   camada de IA: tarefas, catálogo de modelos, AI Router, AIService (fallback),
+                        providers (anthropic/openai/google), medição de gerações (custo);
+                        tipos do Brand Context e engine determinística
   supabase/             clients server/browser, env e refresh de sessão do proxy
 types/database.ts       tipos gerados do schema real (`supabase gen types`) — não editar à mão
 types/domain.ts         uniões literais dos CHECK constraints (role, status, type…)
@@ -192,8 +202,10 @@ INPUT → CompanyResearch (lib/research) → texto bruto → BrandExtraction (li
   Timeout de 8 s por página, máx. 1,5 MB (após descompressão), só HTML.
 - **Instagram:** não há integração; o perfil é registrado só como informação do usuário e a revisão
   avisa que o conteúdo não foi acessado.
-- **Extração:** uma chamada ao Claude (`claude-opus-5`, esforço médio) com saída estruturada no schema
-  `modelOutputSchema`. Cada valor vem com `source` (`website`/`user`/`inferred`), `confidence` e
+- **Extração:** o Brand Brain pede a tarefa `brand_analysis` (complexidade `complex`, esforço médio)
+  ao AIService com o schema `modelOutputSchema`; o AI Router escolhe o provider/modelo
+  (Anthropic `claude-opus-5` primeiro, depois OpenAI e Google como fallback). O Brand Brain não
+  importa nenhum provider nem SDK. Cada valor vem com `source` (`website`/`user`/`inferred`), `confidence` e
   `evidence` (trecho literal). O conteúdo do site é tratado como dado, não instrução.
 - **Validação anti-alucinação (`validate.ts`):** a evidência precisa existir no texto do site/nas
   notas, senão o valor vira "inferido" com confiança baixa; cidade, nome, serviços, preços,
@@ -205,11 +217,51 @@ INPUT → CompanyResearch (lib/research) → texto bruto → BrandExtraction (li
   baixa; tudo é editável; serviços podem ser desmarcados. **Aprovar e salvar** chama
   `approveBrandSuggestion`, que usa a mesma validação (`parseBrandBrainForm` + schema de serviços) e
   os mesmos repositórios (RLS) do modo manual, sem duplicar serviços já cadastrados.
-- **Custo:** cada chamada gera um registro (`lib/ai/generations.ts`: modelo, tokens, custo estimado,
-  duração, sucesso/erro, usuário), enviado ao log estruturado (`[ai] generation`) e à tabela
+- **Custo:** cada chamada a um provider (inclusive as que falharam antes de um fallback) gera um
+  registro (`lib/ai/generations.ts`: tarefa, provider, modelo, tokens, custo estimado, duração,
+  sucesso/erro, usuário), enviado ao log estruturado (`[ai] generation`) e à tabela
   `ai_generations` (`lib/ai/generations-store.ts`) quando `SUPABASE_SECRET_KEY` está configurada.
   Falhar ao registrar nunca quebra a análise. As features só conhecem a interface
   `GenerationRecorder`, nunca SQL.
+
+## Camada de IA (`lib/ai`)
+
+As features pedem uma **tarefa**, nunca um provider:
+
+```ts
+ai.generateStructured({ task: 'brand_analysis', complexity: 'complex', schema, system, prompt, context })
+```
+
+```
+AIService (service.ts)      ponto único de entrada: roteia, chama, valida (Zod), faz fallback e registra
+├── Router (router.ts)      política pura e testada: tarefa + complexidade + qualidade + custo + disponibilidade
+├── Providers (providers/)  anthropic.ts (SDK oficial) · openai.ts (Responses API) · google.ts (Gemini API)
+├── Tasks (tasks.ts)        catálogo de tarefas e complexidade padrão
+├── Models (models.ts)      catálogo: tier, preço, capacidades (effort, fallback server-side)
+├── Fallback                próxima opção da rota em falhas recuperáveis
+└── Generations             um registro por tentativa → log + ai_generations
+```
+
+- **Complexidade → tiers:** `simple` → economy/standard, prioriza custo; `standard` →
+  standard/advanced, prioriza custo; `complex` → advanced/flagship, prioriza qualidade;
+  `critical` → flagship (advanced só se nenhum flagship responder), prioriza qualidade. A requisição
+  pode aumentar a complexidade ou exigir um tier mínimo (`minTier`).
+- **Disponibilidade:** provider sem chave no ambiente não entra na rota. Nenhum disponível →
+  `AIError('no_provider_available')` (o Brand Brain mostra "não disponível neste ambiente").
+- **Ordem:** melhor tier primeiro; em "custo", o mais barato; em "qualidade", a preferência de
+  providers da tarefa (ou `AI_PROVIDER_ORDER`, padrão anthropic → openai → google). Um modelo por
+  provider, no máximo 3 tentativas.
+- **Fallback:** `not_configured`, `rate_limited`, `provider_error`, `timeout` e `invalid_output`
+  passam para o próximo provider. Recusa (`refused`), resposta truncada e cancelamento do usuário não.
+  Todos falharam → `AIError('all_providers_failed')` com as tentativas.
+- **Logs:** `[ai] route` (rota planejada), `[ai] fallback`, `[ai] served` (provider/modelo usado) e
+  `[ai] generation` (registro completo). Nunca chaves nem conteúdo do prompt.
+- **Segurança:** providers, `server.ts` e a leitura das chaves são `server-only`; a chave fica numa
+  closure (não é propriedade, não vai para erro, log nem registro); Google recebe a chave em header,
+  não na URL; OpenAI com `store: false`.
+- **Modelos:** ids conferidos nos adapters oficiais `@ai-sdk/*` e na tabela da Anthropic; preços de
+  lista públicos (ver cabeçalho de `models.ts`). Adapters OpenAI e Google seguem o formato de request
+  dos adapters oficiais e estão testados com `fetch` falso — ainda precisam de validação com chave real.
 
 ## Banco (multi-tenant)
 Isolamento por `organization_id` com RLS: `auth.uid() → organization_members → organization_id`.
@@ -217,7 +269,7 @@ Helpers `private.is_org_member()` / `private.has_org_role()` ficam num schema n�
 Organizações são criadas pela RPC `public.create_organization()`, que também cria a
 membership `owner`, o `brand_profile` e as `organization_settings`.
 
-Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0011 aplicadas.
+Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0012 aplicadas.
 
 ### Migrations
 Os arquivos seguem o formato do Supabase CLI, `<versão>_<nome>.sql` (regex `^([0-9]+)_(.*)\.sql$`).
@@ -244,6 +296,9 @@ Observabilidade de IA: uma linha por chamada ao modelo (`organization_id`, `user
 USD, `duration_ms`, `status`, `error`, `metadata`, `created_at`). Só o backend grava (service_role);
 `authenticated` tem apenas `SELECT`, e a RLS mostra as linhas somente a owners/admins da própria
 organização. `anon` não tem acesso. Linhas saem junto com a organização (cascade).
+Com o AI Router, cada tentativa de provider é uma linha; `task` (0012) é a tarefa roteada
+(ex.: `brand_analysis`) e `feature` a funcionalidade que pediu (ex.: `brand_extraction`).
+Complexidade, número da tentativa, rota e fallback ficam em `metadata`.
 
 ### Limites do Brand Brain (0010)
 CHECKs de tamanho e formato em `organizations` (segmento, cidade, descrição), `brand_profiles`
@@ -271,7 +326,9 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   organização atual, slug, validação do Brand Brain e de serviços (URLs, cores, preços, listas,
   tamanhos), leitura das linhas do banco, `buildBrandContext` e permissões por role; e, para
   "Preencher com IA" (sem rede nem modelo): SSRF (`url-safety.test.ts`: URLs, DNS, redirects,
-  limites) e pesquisa/extração/validação com modelo falso (`brand-analysis.test.ts`).
+  limites) e pesquisa/extração/validação com provider falso atrás do Router (`brand-analysis.test.ts`);
+  camada de IA (`ai-router.test.ts`): routing por complexidade, providers sem chave, fallback, erros
+  controlados, registros, secrets fora do client e adapters OpenAI/Google/Anthropic com `fetch` falso.
 - `npm run test:integration` — contra o Supabase real e o app rodando:
   - `tests/integration/supabase.test.ts`: anon, profile, primeira organização, limite, isolamento
     entre organizações, bypass por `organization_id`, múltiplas organizações e role, owner único e
@@ -290,7 +347,7 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
     recarregar, sem duplicar serviços, `organization_id` adulterado e outra organização. A aprovação
     usa o id da Server Action no build (`.next/server/server-reference-manifest.json`), então o app
     precisa estar servindo o build atual. A análise completa com site e modelo reais só roda com
-    `TEST_BRAND_ANALYSIS_URL` definido e `ANTHROPIC_API_KEY` no app.
+    `TEST_BRAND_ANALYSIS_URL` definido e ao menos uma chave de IA no app.
 
 Para rodar a integração:
 1. Crie duas contas de teste **confirmadas** (Authentication → Users → Add user, com auto confirm).

@@ -1,12 +1,15 @@
 // "Preencher com IA": HTML extraction, company research, AI extraction with a
-// fake model, the anti-hallucination validation, input parsing, approval
+// fake provider behind the real AI Router, the anti-hallucination validation, input parsing, approval
 // parsing and the cost limiter. No network, no model, no database.
 
 import { describe, expect, it, vi } from 'vitest';
-import { combineRecorders, estimateCostUsd, toGenerationRow, type AiGenerationRecord } from '@/lib/ai/generations';
+import { AIError } from '@/lib/ai/errors';
+import { combineRecorders, estimateCostUsd, toGenerationRow, type AiGenerationRecord, type GenerationRecorder } from '@/lib/ai/generations';
+import type { AIProvider } from '@/lib/ai/providers/types';
+import { createAIService } from '@/lib/ai/service';
 import { analysisErrorCode, analyzeCompany, normalizeInstagramHandle, parseAnalysisInput } from '@/lib/brand/analysis';
 import { createAnalysisLimiter } from '@/lib/brand/analysis-limit';
-import { ExtractionError, type BrandExtractionModel } from '@/lib/brand/extraction/model';
+import { ExtractionError } from '@/lib/brand/extraction/model';
 import { buildExtractionUserMessage } from '@/lib/brand/extraction/prompt';
 import type { ModelOutput } from '@/lib/brand/extraction/schema';
 import { extractBrandSuggestion } from '@/lib/brand/extraction/service';
@@ -130,15 +133,19 @@ function modelOutput(overrides: Partial<ModelOutput> = {}): ModelOutput {
   };
 }
 
-function fakeModel(output: unknown | (() => never)): BrandExtractionModel & { extract: ReturnType<typeof vi.fn> } {
-  return {
-    provider: 'fake',
-    model: 'claude-opus-5',
-    extract: vi.fn(async () => {
+/** The real AIService (router, fallback, recording) with one fake provider instead of the API. */
+function fakeAI(
+  output: unknown | (() => never),
+  { recorder = { record: () => {} }, now }: { recorder?: GenerationRecorder; now?: () => number } = {},
+) {
+  const provider = {
+    id: 'anthropic',
+    generateStructured: vi.fn(async ({ model }: { model: string }) => {
       if (typeof output === 'function') return (output as () => never)();
-      return { output, model: 'claude-opus-5', usage: { inputTokens: 10_000, outputTokens: 2_000, cacheReadTokens: 0, cacheWriteTokens: 0 } };
+      return { output, model, usage: { inputTokens: 10_000, outputTokens: 2_000, cacheReadTokens: 0, cacheWriteTokens: 0 } };
     }),
-  };
+  } satisfies AIProvider;
+  return { provider, ai: createAIService({ providers: [provider], recorder, now }) };
 }
 
 async function research(overrides: Partial<Parameters<typeof researchCompany>[0]> = {}): Promise<CompanyResearch> {
@@ -365,23 +372,23 @@ describe('extractBrandSuggestion', () => {
     const records: AiGenerationRecord[] = [];
     const stages: string[] = [];
     let clock = 1_000;
+    const { ai } = fakeAI(modelOutput(), { recorder: { record: (entry) => void records.push(entry) }, now: () => (clock += 1_500) });
     const suggestion = await extractBrandSuggestion(await research(), {
-      model: fakeModel(modelOutput()),
+      ai,
       existing: EXISTING,
       organizationId: 'org-1',
       userId: 'user-1',
-      recorder: { record: (entry) => void records.push(entry) },
       onStage: (stage) => stages.push(stage),
-      now: () => (clock += 1_500),
     });
     expect(suggestion.company.name.value).toBe('Clínica Bem Viver');
     expect(stages).toEqual(['extracting', 'building']);
     expect(records).toEqual([
       {
         feature: 'brand_extraction',
+        task: 'brand_analysis',
         organizationId: 'org-1',
         userId: 'user-1',
-        provider: 'fake',
+        provider: 'anthropic',
         model: 'claude-opus-5',
         requestedModel: 'claude-opus-5',
         usage: { inputTokens: 10_000, outputTokens: 2_000, cacheReadTokens: 0, cacheWriteTokens: 0 },
@@ -389,7 +396,14 @@ describe('extractBrandSuggestion', () => {
         durationMs: 1_500,
         status: 'success',
         errorCode: null,
-        metadata: { website_host: 'bemviver.com.br', pages_read: 3, user_notes: false },
+        metadata: {
+          website_host: 'bemviver.com.br',
+          pages_read: 3,
+          user_notes: false,
+          complexity: 'complex',
+          attempt: 1,
+          route: ['anthropic/claude-opus-5'],
+        },
       },
     ]);
   });
@@ -398,18 +412,20 @@ describe('extractBrandSuggestion', () => {
     const records: AiGenerationRecord[] = [];
     const recorder = { record: (entry: AiGenerationRecord) => void records.push(entry) };
     await expect(
-      extractBrandSuggestion(await research(), { model: fakeModel({ nada: true }), existing: EXISTING, organizationId: 'o', recorder }),
-    ).rejects.toMatchObject({ code: 'invalid_output' });
+      extractBrandSuggestion(await research(), { ai: fakeAI({ nada: true }, { recorder }).ai, existing: EXISTING, organizationId: 'o' }),
+    ).rejects.toMatchObject({ code: 'all_providers_failed', attempts: [{ provider: 'anthropic', code: 'invalid_output' }] });
     await expect(
       extractBrandSuggestion(await research(), {
-        model: fakeModel(() => {
-          throw new ExtractionError('rate_limited');
-        }),
+        ai: fakeAI(
+          () => {
+            throw new AIError('rate_limited');
+          },
+          { recorder },
+        ).ai,
         existing: EXISTING,
         organizationId: 'o',
-        recorder,
       }),
-    ).rejects.toMatchObject({ code: 'rate_limited' });
+    ).rejects.toMatchObject({ code: 'all_providers_failed', attempts: [{ provider: 'anthropic', code: 'rate_limited' }] });
     expect(records.map((r) => [r.status, r.errorCode])).toEqual([
       ['error', 'invalid_output'],
       ['error', 'rate_limited'],
@@ -417,16 +433,14 @@ describe('extractBrandSuggestion', () => {
   });
 
   it('a failing recorder never breaks the analysis', async () => {
-    const suggestion = await extractBrandSuggestion(await research(), {
-      model: fakeModel(modelOutput()),
-      existing: EXISTING,
-      organizationId: 'o',
+    const { ai } = fakeAI(modelOutput(), {
       recorder: {
         record: () => {
           throw new Error('db down');
         },
       },
     });
+    const suggestion = await extractBrandSuggestion(await research(), { ai, existing: EXISTING, organizationId: 'o' });
     expect(suggestion.services.length).toBeGreaterThan(0);
   });
 });
@@ -434,27 +448,32 @@ describe('extractBrandSuggestion', () => {
 describe('analyzeCompany', () => {
   it('runs every stage in order and never calls the model when the site cannot be read', async () => {
     const stages: string[] = [];
-    const model = fakeModel(modelOutput());
     await analyzeCompany(
       { website: new URL('https://bemviver.com.br/'), instagram: null, notes: null },
-      { organizationId: 'o', existing: EXISTING, model, fetchPage: fakeSite(SITE), recorder: { record: () => {} }, onStage: (s) => stages.push(s) },
+      { organizationId: 'o', existing: EXISTING, ai: fakeAI(modelOutput()).ai, fetchPage: fakeSite(SITE), onStage: (s) => stages.push(s) },
     );
     expect(stages).toEqual(['preparing', 'researching', 'extracting', 'building', 'finalizing']);
 
-    const blocked = fakeModel(modelOutput());
+    const blocked = fakeAI(modelOutput());
     const error = await analyzeCompany(
       { website: new URL('https://x.com.br/'), instagram: null, notes: null },
-      { organizationId: 'o', existing: EXISTING, model: blocked, fetchPage: fakeSite({}) },
+      { organizationId: 'o', existing: EXISTING, ai: blocked.ai, fetchPage: fakeSite({}) },
     ).catch((e) => e);
     expect(analysisErrorCode(error)).toBe('unreachable');
-    expect(blocked.extract).not.toHaveBeenCalled();
+    expect(blocked.provider.generateStructured).not.toHaveBeenCalled();
   });
 
   it('maps errors to friendly codes', () => {
     expect(analysisErrorCode(new ResearchError('empty'))).toBe('empty');
     expect(analysisErrorCode(new UnsafeUrlError('private_address'))).toBe('blocked_url');
-    expect(analysisErrorCode(new ExtractionError('not_configured'))).toBe('not_configured');
+    expect(analysisErrorCode(new AIError('no_provider_available'))).toBe('not_configured');
     expect(analysisErrorCode(new ExtractionError('invalid_output'))).toBe('ai_failed');
+    expect(analysisErrorCode(new AIError('refused'))).toBe('ai_failed');
+    const failed = (...codes: ('rate_limited' | 'not_configured' | 'provider_error')[]) =>
+      new AIError('all_providers_failed', { attempts: codes.map((code) => ({ provider: 'anthropic' as const, model: 'm', code })) });
+    expect(analysisErrorCode(failed('not_configured', 'not_configured'))).toBe('not_configured');
+    expect(analysisErrorCode(failed('rate_limited', 'rate_limited'))).toBe('busy');
+    expect(analysisErrorCode(failed('rate_limited', 'provider_error'))).toBe('ai_failed');
     expect(analysisErrorCode(new Error('x'))).toBe('unexpected');
   });
 });
@@ -564,6 +583,7 @@ describe('estimateCostUsd', () => {
 describe('ai_generations records', () => {
   const entry: AiGenerationRecord = {
     feature: 'brand_extraction',
+    task: 'brand_analysis',
     organizationId: 'org-1',
     userId: 'user-1',
     provider: 'anthropic',
@@ -582,6 +602,7 @@ describe('ai_generations records', () => {
       organization_id: 'org-1',
       user_id: 'user-1',
       feature: 'brand_extraction',
+      task: 'brand_analysis',
       provider: 'anthropic',
       model: 'claude-opus-5',
       input_tokens: 10_000,

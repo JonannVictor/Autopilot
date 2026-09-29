@@ -20,6 +20,7 @@ const secretKey = process.env.SUPABASE_SECRET_KEY ?? '';
 function record(organizationId: string, userId: string, model: string): AiGenerationRecord {
   return {
     feature: 'brand_extraction',
+    task: 'brand_analysis',
     organizationId,
     userId,
     provider: 'anthropic',

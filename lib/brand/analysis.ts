@@ -7,12 +7,13 @@
 // approve Server Action). Nothing is persisted here.
 
 import { z } from 'zod';
-import type { GenerationRecorder } from '@/lib/ai/generations';
+import { AIError } from '@/lib/ai/errors';
+import type { AIService } from '@/lib/ai/service';
 import { researchCompany, ResearchError, type CompanyResearch } from '@/lib/research/company-research';
 import type { FetchedPage } from '@/lib/research/safe-fetch';
 import { normalizeWebsiteInput, UnsafeUrlError, WEBSITE_MAX_LENGTH } from '@/lib/research/url-safety';
 import { ANALYSIS_NOTES_MAX, type AnalysisStage } from './analysis-constants';
-import { ExtractionError, type BrandExtractionModel } from './extraction/model';
+import { ExtractionError } from './extraction/model';
 import type { BrandSuggestion } from './extraction/schema';
 import { extractBrandSuggestion } from './extraction/service';
 import type { ExistingBrand } from './extraction/validate';
@@ -91,8 +92,7 @@ export async function analyzeCompany(
     organizationId,
     userId = null,
     existing,
-    model,
-    recorder,
+    ai,
     fetchPage,
     signal,
     onStage,
@@ -100,8 +100,8 @@ export async function analyzeCompany(
     organizationId: string;
     userId?: string | null;
     existing: ExistingBrand;
-    model: BrandExtractionModel;
-    recorder?: GenerationRecorder;
+    /** AI Router entry point: picks the provider/model and records the generations. */
+    ai: AIService;
     fetchPage?: (url: URL, options: { signal?: AbortSignal }) => Promise<FetchedPage>;
     signal?: AbortSignal;
     onStage?: (stage: AnalysisStage) => void;
@@ -111,11 +111,10 @@ export async function analyzeCompany(
   onStage?.('researching');
   const research: CompanyResearch = await researchCompany(input, { fetchPage, signal });
   const suggestion = await extractBrandSuggestion(research, {
-    model,
+    ai,
     existing,
     organizationId,
     userId,
-    recorder,
     signal,
     onStage,
   });
@@ -152,10 +151,13 @@ export const ANALYSIS_ERROR_MESSAGES: Record<AnalysisErrorCode, string> = {
 export function analysisErrorCode(error: unknown): AnalysisErrorCode {
   if (error instanceof ResearchError) return error.reason;
   if (error instanceof UnsafeUrlError) return 'blocked_url';
-  if (error instanceof ExtractionError) {
-    if (error.code === 'not_configured') return 'not_configured';
-    if (error.code === 'rate_limited') return 'busy';
+  if (error instanceof AIError) {
+    // After a fallback, the message reflects what happened to every provider.
+    const codes = error.code === 'all_providers_failed' ? error.attempts.map((attempt) => attempt.code) : [error.code];
+    if (error.code === 'no_provider_available' || codes.every((code) => code === 'not_configured')) return 'not_configured';
+    if (codes.every((code) => code === 'rate_limited')) return 'busy';
     return 'ai_failed';
   }
+  if (error instanceof ExtractionError) return 'ai_failed';
   return 'unexpected';
 }

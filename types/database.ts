@@ -29,6 +29,7 @@ export type Database = {
           output_tokens: number
           provider: string
           status: string
+          task: string
           user_id: string | null
         }
         Insert: {
@@ -45,6 +46,7 @@ export type Database = {
           output_tokens?: number
           provider: string
           status: string
+          task: string
           user_id?: string | null
         }
         Update: {
@@ -61,6 +63,7 @@ export type Database = {
           output_tokens?: number
           provider?: string
           status?: string
+          task?: string
           user_id?: string | null
         }
         Relationships: [

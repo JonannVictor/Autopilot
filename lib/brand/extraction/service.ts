@@ -1,83 +1,65 @@
 // Brand Extraction: Raw Information (CompanyResearch) → AI Extraction →
-// Validation → BrandSuggestion. Records every model call (success or error)
-// through a GenerationRecorder so the cost of a Brand Brain can be measured.
+// Validation → BrandSuggestion. The model call goes through the AI Router as
+// the "brand_analysis" task: the AIService picks the provider/model, falls
+// back on failures and records every attempt in ai_generations.
 
-import { estimateCostUsd, logGenerationRecorder, safeRecord, type GenerationRecorder, type TokenUsage } from '@/lib/ai/generations';
+import type { AIService } from '@/lib/ai/service';
+import type { AITask, TaskComplexity } from '@/lib/ai/tasks';
 import type { CompanyResearch } from '@/lib/research/company-research';
-import { ExtractionError, type BrandExtractionModel } from './model';
 import { buildExtractionUserMessage, EXTRACTION_SYSTEM_PROMPT } from './prompt';
-import type { BrandSuggestion } from './schema';
+import { modelOutputSchema, type BrandSuggestion } from './schema';
 import { validateExtraction, type ExistingBrand } from './validate';
 
 export type ExtractionStage = 'extracting' | 'building';
 
+/** How the Brand Brain is routed: complex task (quality over cost). */
+export const BRAND_ANALYSIS_ROUTE = { task: 'brand_analysis', complexity: 'complex' } as const satisfies {
+  task: AITask;
+  complexity: TaskComplexity;
+};
+
 export async function extractBrandSuggestion(
   research: CompanyResearch,
   {
-    model,
+    ai,
     existing,
     organizationId,
     userId = null,
-    recorder = logGenerationRecorder,
     signal,
     onStage,
-    now = () => Date.now(),
   }: {
-    model: BrandExtractionModel;
+    ai: AIService;
     existing: ExistingBrand;
     organizationId: string;
     /** Who asked for the analysis (recorded with the generation). */
     userId?: string | null;
-    recorder?: GenerationRecorder;
     signal?: AbortSignal;
     onStage?: (stage: ExtractionStage) => void;
-    now?: () => number;
   },
 ): Promise<BrandSuggestion> {
   onStage?.('extracting');
-  const started = now();
-  let servedModel = model.model;
-  let usage: TokenUsage | null = null;
-  let errorCode: string | null = null;
-
-  try {
-    const result = await model.extract({
-      system: EXTRACTION_SYSTEM_PROMPT,
-      user: buildExtractionUserMessage(research, existing.organization),
-      signal,
-    });
-    servedModel = result.model;
-    usage = result.usage;
-
-    onStage?.('building');
-    return validateExtraction(result.output, research, existing);
-  } catch (error) {
-    if (error instanceof ExtractionError) {
-      errorCode = error.code;
-      usage = error.usage ?? usage;
-      servedModel = error.servedModel ?? servedModel;
-    } else {
-      errorCode = signal?.aborted ? 'aborted' : 'unexpected';
-    }
-    throw error;
-  } finally {
-    await safeRecord(recorder, {
-      feature: 'brand_extraction',
+  const result = await ai.generateStructured({
+    ...BRAND_ANALYSIS_ROUTE,
+    schema: modelOutputSchema,
+    system: EXTRACTION_SYSTEM_PROMPT,
+    prompt: buildExtractionUserMessage(research, existing.organization),
+    // Structured extraction from a bounded text: medium effort keeps latency and cost down.
+    effort: 'medium',
+    maxOutputTokens: 16_000,
+    context: {
       organizationId,
       userId,
-      provider: model.provider,
-      model: servedModel,
-      requestedModel: model.model,
-      usage,
-      costUsd: estimateCostUsd(servedModel, usage),
-      durationMs: Math.max(0, now() - started),
-      status: errorCode ? 'error' : 'success',
-      errorCode,
+      feature: 'brand_extraction',
       metadata: {
         website_host: new URL(research.website.finalUrl).hostname,
         pages_read: research.website.pages.length,
         user_notes: Boolean(research.userNotes),
       },
-    });
-  }
+    },
+    signal,
+  });
+
+  onStage?.('building');
+  // Evidence checks, anti-hallucination rules and limits: never trust the model.
+  return validateExtraction(result.output, research, existing);
 }
