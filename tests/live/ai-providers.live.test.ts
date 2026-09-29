@@ -5,8 +5,9 @@
 //  - per configured key: one economy-tier call and one advanced-tier call
 //    (effort "medium", as the Brand Brain uses) with structured output;
 //  - with any key: a real fallback (invalid-key provider → real provider);
-//  - with ANTHROPIC_API_KEY + TEST_BRAND_ANALYSIS_URL: the real Brand Brain
-//    analysis through the router (same analyzeCompany the route calls).
+//  - with any key + TEST_BRAND_ANALYSIS_URL: the real Brand Brain analysis
+//    through the router (same analyzeCompany the route calls), served by the
+//    first configured provider in the task's preference order.
 // With SUPABASE_SECRET_KEY, generations go to ai_generations in an "Org A
 // Validação IA" organization of test user A (cleaned by the next integration
 // run), and the rows are checked. Keys are never printed.
@@ -179,7 +180,7 @@ describe.skipIf(configured.length === 0)('real fallback', () => {
   });
 });
 
-describe.skipIf(!key('anthropic') || !ANALYSIS_SITE)('Brand Brain (real site, real model, through the router)', () => {
+describe.skipIf(configured.length === 0 || !ANALYSIS_SITE)('Brand Brain (real site, real model, through the router)', () => {
   it('runs the same pipeline and records task brand_analysis', async () => {
     const before = records.length;
     const ai = createAIService({ providers: createConfiguredProviders(process.env), recorder: recorder() });
@@ -198,7 +199,8 @@ describe.skipIf(!key('anthropic') || !ANALYSIS_SITE)('Brand Brain (real site, re
     // Validation ran: every service kept is backed by the site or the user.
     expect(suggestion.services.every((item) => item.source === 'website' || item.source === 'user')).toBe(true);
     const entries = records.slice(before);
-    expect(entries.at(-1)).toMatchObject({ task: 'brand_analysis', feature: 'brand_extraction', provider: 'anthropic', status: 'success' });
+    // brand_analysis prefers anthropic → openai → google (same order as PROVIDERS).
+    expect(entries.at(-1)).toMatchObject({ task: 'brand_analysis', feature: 'brand_extraction', provider: configured[0], status: 'success' });
     summarize('brand brain', entries);
   });
 });
