@@ -36,8 +36,10 @@ O Supabase é obrigatório: sem ele, as rotas protegidas respondem 503 (falha fe
 | `SITE_URL` | servidor | Origem pública do app, usada nos links de email. Obrigatória em produção |
 | `ANTHROPIC_API_KEY` | servidor | Chave da API do Claude para "Preencher com IA". Sem ela, só o modo manual funciona |
 | `BRAND_ANALYSIS_MODEL` | servidor | Opcional. Modelo da extração (padrão `claude-opus-5`) |
+| `SUPABASE_SECRET_KEY` | servidor | Só para gravar `ai_generations` (`lib/supabase/admin.ts`, server-only). Sem ela, o custo vai apenas para o log |
 
-Nenhuma secret/service role key é usada pelo app.
+A secret/service role key só é usada em `lib/supabase/admin.ts` (`server-only`) para gravar
+`ai_generations`. Todo o resto — inclusive o Brand Brain — roda como o usuário, sob RLS.
 
 ## Estrutura
 ```
@@ -204,8 +206,10 @@ INPUT → CompanyResearch (lib/research) → texto bruto → BrandExtraction (li
   `approveBrandSuggestion`, que usa a mesma validação (`parseBrandBrainForm` + schema de serviços) e
   os mesmos repositórios (RLS) do modo manual, sem duplicar serviços já cadastrados.
 - **Custo:** cada chamada gera um registro (`lib/ai/generations.ts`: modelo, tokens, custo estimado,
-  duração, sucesso/erro), hoje em log estruturado (`[ai] generation`). Não existe tabela
-  `ai_generations`; um `GenerationRecorder` de banco pode substituir o de log sem mudar o fluxo.
+  duração, sucesso/erro, usuário), enviado ao log estruturado (`[ai] generation`) e à tabela
+  `ai_generations` (`lib/ai/generations-store.ts`) quando `SUPABASE_SECRET_KEY` está configurada.
+  Falhar ao registrar nunca quebra a análise. As features só conhecem a interface
+  `GenerationRecorder`, nunca SQL.
 
 ## Banco (multi-tenant)
 Isolamento por `organization_id` com RLS: `auth.uid() → organization_members → organization_id`.
@@ -213,7 +217,7 @@ Helpers `private.is_org_member()` / `private.has_org_role()` ficam num schema n�
 Organizações são criadas pela RPC `public.create_organization()`, que também cria a
 membership `owner`, o `brand_profile` e as `organization_settings`.
 
-Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0010 aplicadas.
+Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0011 aplicadas.
 
 ### Migrations
 Os arquivos seguem o formato do Supabase CLI, `<versão>_<nome>.sql` (regex `^([0-9]+)_(.*)\.sql$`).
@@ -233,6 +237,13 @@ Objetos novos criados por `postgres` nascem fechados: em `public`, tabelas, sequ
 dão acesso a `postgres`/`service_role`; nenhuma função nova (em qualquer schema, exceto `extensions`)
 é executável por `PUBLIC`. Toda migration deve conceder explicitamente o que `authenticated`
 precisa e habilitar RLS em toda tabela nova.
+
+### ai_generations (0011)
+Observabilidade de IA: uma linha por chamada ao modelo (`organization_id`, `user_id`, `feature`,
+`provider`, `model`, `input_tokens` — total, incluindo cache —, `output_tokens`, `estimated_cost` em
+USD, `duration_ms`, `status`, `error`, `metadata`, `created_at`). Só o backend grava (service_role);
+`authenticated` tem apenas `SELECT`, e a RLS mostra as linhas somente a owners/admins da própria
+organização. `anon` não tem acesso. Linhas saem junto com a organização (cascade).
 
 ### Limites do Brand Brain (0010)
 CHECKs de tamanho e formato em `organizations` (segmento, cidade, descrição), `brand_profiles`
@@ -292,5 +303,4 @@ quantas vezes quiser. As contas de teste **não podem ser donas de organizaçõe
 for owner de outra organização, os testes param sem apagar nada.
 
 ## Próximo passo
-Tabela `ai_generations` (com RLS) para persistir o custo de cada geração; depois, IA real consumindo
-o `BrandContext` (Brand Context → Strategy Engine → Content Engine).
+IA real consumindo o `BrandContext` (Brand Context → Strategy Engine → Content Engine).

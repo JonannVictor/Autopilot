@@ -14,6 +14,65 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_generations: {
+        Row: {
+          created_at: string
+          duration_ms: number
+          error: string | null
+          estimated_cost: number | null
+          feature: string
+          id: string
+          input_tokens: number
+          metadata: Json
+          model: string
+          organization_id: string
+          output_tokens: number
+          provider: string
+          status: string
+          user_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          duration_ms: number
+          error?: string | null
+          estimated_cost?: number | null
+          feature: string
+          id?: string
+          input_tokens?: number
+          metadata?: Json
+          model: string
+          organization_id: string
+          output_tokens?: number
+          provider: string
+          status: string
+          user_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          duration_ms?: number
+          error?: string | null
+          estimated_cost?: number | null
+          feature?: string
+          id?: string
+          input_tokens?: number
+          metadata?: Json
+          model?: string
+          organization_id?: string
+          output_tokens?: number
+          provider?: string
+          status?: string
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ai_generations_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       brand_assets: {
         Row: {
           created_at: string

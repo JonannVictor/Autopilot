@@ -3,7 +3,7 @@
 // parsing and the cost limiter. No network, no model, no database.
 
 import { describe, expect, it, vi } from 'vitest';
-import { estimateCostUsd, type AiGenerationRecord } from '@/lib/ai/generations';
+import { combineRecorders, estimateCostUsd, toGenerationRow, type AiGenerationRecord } from '@/lib/ai/generations';
 import { analysisErrorCode, analyzeCompany, normalizeInstagramHandle, parseAnalysisInput } from '@/lib/brand/analysis';
 import { createAnalysisLimiter } from '@/lib/brand/analysis-limit';
 import { ExtractionError, type BrandExtractionModel } from '@/lib/brand/extraction/model';
@@ -369,6 +369,7 @@ describe('extractBrandSuggestion', () => {
       model: fakeModel(modelOutput()),
       existing: EXISTING,
       organizationId: 'org-1',
+      userId: 'user-1',
       recorder: { record: (entry) => void records.push(entry) },
       onStage: (stage) => stages.push(stage),
       now: () => (clock += 1_500),
@@ -379,6 +380,7 @@ describe('extractBrandSuggestion', () => {
       {
         feature: 'brand_extraction',
         organizationId: 'org-1',
+        userId: 'user-1',
         provider: 'fake',
         model: 'claude-opus-5',
         requestedModel: 'claude-opus-5',
@@ -387,6 +389,7 @@ describe('extractBrandSuggestion', () => {
         durationMs: 1_500,
         status: 'success',
         errorCode: null,
+        metadata: { website_host: 'bemviver.com.br', pages_read: 3, user_notes: false },
       },
     ]);
   });
@@ -555,5 +558,65 @@ describe('estimateCostUsd', () => {
     expect(estimateCostUsd('claude-sonnet-5', usage)).toBe(2 + 1 + 0.2);
     expect(estimateCostUsd('modelo-desconhecido', usage)).toBeNull();
     expect(estimateCostUsd('claude-opus-5', null)).toBeNull();
+  });
+});
+
+describe('ai_generations records', () => {
+  const entry: AiGenerationRecord = {
+    feature: 'brand_extraction',
+    organizationId: 'org-1',
+    userId: 'user-1',
+    provider: 'anthropic',
+    model: 'claude-opus-5',
+    requestedModel: 'claude-opus-5',
+    usage: { inputTokens: 8_000, outputTokens: 1_500, cacheReadTokens: 2_000, cacheWriteTokens: 0 },
+    costUsd: 0.0776,
+    durationMs: 12_345.6,
+    status: 'success',
+    errorCode: null,
+    metadata: { website_host: 'x.com.br' },
+  };
+
+  it('maps a record to an ai_generations row (total input tokens, breakdown in metadata)', () => {
+    expect(toGenerationRow(entry)).toEqual({
+      organization_id: 'org-1',
+      user_id: 'user-1',
+      feature: 'brand_extraction',
+      provider: 'anthropic',
+      model: 'claude-opus-5',
+      input_tokens: 10_000,
+      output_tokens: 1_500,
+      estimated_cost: 0.0776,
+      duration_ms: 12_346,
+      status: 'success',
+      error: null,
+      metadata: {
+        website_host: 'x.com.br',
+        requested_model: 'claude-opus-5',
+        uncached_input_tokens: 8_000,
+        cache_read_tokens: 2_000,
+        cache_write_tokens: 0,
+      },
+    });
+  });
+
+  it('errors always carry a short code (the table requires it)', () => {
+    const row = toGenerationRow({ ...entry, status: 'error', errorCode: null, usage: null, costUsd: null });
+    expect(row).toMatchObject({ status: 'error', error: 'unknown', input_tokens: 0, output_tokens: 0, estimated_cost: null });
+  });
+
+  it('sends each record to every recorder even if one fails', async () => {
+    const seen: string[] = [];
+    const recorder = combineRecorders(
+      { record: () => void seen.push('log') },
+      {
+        record: async () => {
+          throw new Error('db down');
+        },
+      },
+      { record: () => void seen.push('other') },
+    );
+    await expect(recorder.record(entry)).rejects.toThrow('db down');
+    expect(seen).toEqual(['log', 'other']);
   });
 });

@@ -209,7 +209,9 @@ describe.skipIf(!appConfigured)('App: Preencher com IA', () => {
   describe.skipIf(!approveId)('approval (approveBrandSuggestion)', () => {
     it('invalid review data saves nothing', async () => {
       const fields = await approveFields(jarA, approveId!);
-      await postForm('/brand', jarA, fields, { ...reviewed, city: '', service_include: ['0', '7'] });
+      const response = await postForm('/brand', jarA, fields, { ...reviewed, city: '', service_include: ['0', '7'] });
+      // The action ran and refused the data (a 500 would also "save nothing").
+      expect(response.status).toBe(200);
       expect(toBrandProfile(await getBrandProfile(a.client, orgA.id)).toneOfVoice).toBeNull();
       expect(await listServices(a.client, orgA.id)).toEqual([]);
     });
@@ -282,7 +284,8 @@ describe.skipIf(!appConfigured)('App: Preencher com IA', () => {
       const fields = await approveFields(jarA, approveId!); // captured as owner of A
       const jar = jarA.clone();
       jar.set('autopilot_org', orgB.id);
-      await postForm('/brand', jar, fields, { ...reviewed, name: 'Org B hack' });
+      const response = await postForm('/brand', jar, fields, { ...reviewed, name: 'Org B hack' });
+      expect(response.status).toBe(200); // refused by the action, not by a crash
       const { data } = await b.client.from('organizations').select('name').eq('id', orgB.id).single();
       expect(data?.name).toBe('Org B Análise');
       expect(await listServices(b.client, orgB.id)).toEqual([]);

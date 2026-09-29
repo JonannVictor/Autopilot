@@ -17,6 +17,7 @@ export async function extractBrandSuggestion(
     model,
     existing,
     organizationId,
+    userId = null,
     recorder = logGenerationRecorder,
     signal,
     onStage,
@@ -25,6 +26,8 @@ export async function extractBrandSuggestion(
     model: BrandExtractionModel;
     existing: ExistingBrand;
     organizationId: string;
+    /** Who asked for the analysis (recorded with the generation). */
+    userId?: string | null;
     recorder?: GenerationRecorder;
     signal?: AbortSignal;
     onStage?: (stage: ExtractionStage) => void;
@@ -61,6 +64,7 @@ export async function extractBrandSuggestion(
     await safeRecord(recorder, {
       feature: 'brand_extraction',
       organizationId,
+      userId,
       provider: model.provider,
       model: servedModel,
       requestedModel: model.model,
@@ -69,6 +73,11 @@ export async function extractBrandSuggestion(
       durationMs: Math.max(0, now() - started),
       status: errorCode ? 'error' : 'success',
       errorCode,
+      metadata: {
+        website_host: new URL(research.website.finalUrl).hostname,
+        pages_read: research.website.pages.length,
+        user_notes: Boolean(research.userNotes),
+      },
     });
   }
 }

@@ -1,7 +1,10 @@
-// Measurement of AI calls (tokens, cost, duration, outcome). There is no
-// ai_generations table yet: the default recorder writes one structured log
-// line per call, and the GenerationRecorder interface is where a database
-// recorder plugs in later without touching the callers.
+// Measurement of AI calls (tokens, cost, duration, outcome): observability
+// infrastructure, not business logic. Features (Brand Brain, later Strategy
+// and Content) only call a GenerationRecorder; where the record goes — a log
+// line, the ai_generations table (lib/ai/generations-store.ts) — is decided
+// by the caller that wires the recorder, never by the feature.
+
+import type { Json, TablesInsert } from '@/types/database';
 
 export type TokenUsage = {
   inputTokens: number;
@@ -13,6 +16,8 @@ export type TokenUsage = {
 export type AiGenerationRecord = {
   feature: 'brand_extraction';
   organizationId: string;
+  /** User who triggered the call; null for background jobs. */
+  userId: string | null;
   provider: string;
   /** Model that served the response (may differ from the requested one after a fallback). */
   model: string;
@@ -23,6 +28,8 @@ export type AiGenerationRecord = {
   durationMs: number;
   status: 'success' | 'error';
   errorCode: string | null;
+  /** Extra, non-sensitive details (e.g. the analyzed host, pages read). */
+  metadata?: Record<string, Json>;
 };
 
 export interface GenerationRecorder {
@@ -51,6 +58,45 @@ export function estimateCostUsd(model: string, usage: TokenUsage | null): number
     usage.cacheWriteTokens * perToken(price.input * 1.25) +
     usage.outputTokens * perToken(price.output);
   return Math.round(cost * 1_000_000) / 1_000_000;
+}
+
+/**
+ * ai_generations row. input_tokens is the total input (uncached + cache read +
+ * cache write); the breakdown and the requested model go in metadata.
+ */
+export function toGenerationRow(entry: AiGenerationRecord): TablesInsert<'ai_generations'> {
+  const usage = entry.usage;
+  return {
+    organization_id: entry.organizationId,
+    user_id: entry.userId,
+    feature: entry.feature,
+    provider: entry.provider,
+    model: entry.model,
+    input_tokens: usage ? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens : 0,
+    output_tokens: usage?.outputTokens ?? 0,
+    estimated_cost: entry.costUsd,
+    duration_ms: Math.max(0, Math.round(entry.durationMs)),
+    status: entry.status,
+    error: entry.status === 'error' ? (entry.errorCode ?? 'unknown').slice(0, 200) : null,
+    metadata: {
+      ...entry.metadata,
+      requested_model: entry.requestedModel,
+      uncached_input_tokens: usage?.inputTokens ?? 0,
+      cache_read_tokens: usage?.cacheReadTokens ?? 0,
+      cache_write_tokens: usage?.cacheWriteTokens ?? 0,
+    },
+  };
+}
+
+/** Sends every record to each recorder; one failing does not stop the others. */
+export function combineRecorders(...recorders: GenerationRecorder[]): GenerationRecorder {
+  return {
+    async record(entry) {
+      const results = await Promise.allSettled(recorders.map(async (recorder) => recorder.record(entry)));
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
+    },
+  };
 }
 
 export const logGenerationRecorder: GenerationRecorder = {

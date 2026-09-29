@@ -89,6 +89,7 @@ export async function analyzeCompany(
   input: BrandAnalysisInput,
   {
     organizationId,
+    userId = null,
     existing,
     model,
     recorder,
@@ -97,6 +98,7 @@ export async function analyzeCompany(
     onStage,
   }: {
     organizationId: string;
+    userId?: string | null;
     existing: ExistingBrand;
     model: BrandExtractionModel;
     recorder?: GenerationRecorder;
@@ -112,6 +114,7 @@ export async function analyzeCompany(
     model,
     existing,
     organizationId,
+    userId,
     recorder,
     signal,
     onStage,

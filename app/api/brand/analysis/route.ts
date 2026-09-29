@@ -8,6 +8,7 @@
 // fetches is user input: see lib/research/url-safety.ts (SSRF).
 
 import { NextResponse, type NextRequest } from 'next/server';
+import { getGenerationRecorder } from '@/lib/ai/generations-store';
 import { analysisLimiter } from '@/lib/brand/analysis-limit';
 import {
   ANALYSIS_ERROR_MESSAGES,
@@ -91,8 +92,10 @@ export async function POST(request: NextRequest) {
       try {
         const suggestion = await analyzeCompany(input.data, {
           organizationId,
+          userId: current.user.id,
           existing,
           model,
+          recorder: getGenerationRecorder(),
           signal: request.signal,
           onStage: (stage) => send({ type: 'stage', stage }),
         });
