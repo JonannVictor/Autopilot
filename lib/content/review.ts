@@ -16,6 +16,20 @@ export function isApproved(status: ContentStatus): boolean {
   return (APPROVED_STATUSES as readonly ContentStatus[]).includes(status);
 }
 
+/** Approved content is never deleted (0017): it must be reopened for review first. */
+export function canDeleteContent(status: ContentStatus): boolean {
+  return !isApproved(status);
+}
+
+export const APPROVED_NOT_DELETABLE_MESSAGE =
+  'Conteúdo aprovado não pode ser excluído. Para removê-lo, reabra-o para revisão e depois exclua o rascunho.';
+
+/** The error the database raises when a delete hits approved content (0017). */
+export function isApprovedDeleteError(error: unknown): boolean {
+  const { code, hint } = (error ?? {}) as { code?: unknown; hint?: unknown };
+  return code === '23514' && hint === 'content_approved_not_deletable';
+}
+
 // -----------------------------------------------------------------------------
 // History (content_item_versions, 0016)
 // -----------------------------------------------------------------------------
@@ -105,9 +119,10 @@ export function approvalBlockers(item: Approvable): string[] {
   if (!CONTENT_FORMATS.includes(item.format as ContentFormat)) {
     blockers.push('Formato não suportado pela Content Engine.');
   } else {
-    for (const text of REQUIRED_TEXT[item.format as ContentFormat]) {
-      if (!item[text]?.trim()) blockers.push(text === 'caption' ? 'Falta a legenda.' : 'Falta o roteiro.');
-    }
+    const required = REQUIRED_TEXT[item.format as ContentFormat];
+    // Fixed order (caption, then script), whatever the order of REQUIRED_TEXT.
+    if (required.includes('caption') && !item.caption?.trim()) blockers.push('Falta a legenda.');
+    if (required.includes('script') && !item.script?.trim()) blockers.push('Falta o roteiro.');
   }
   if (!item.pillar) blockers.push('Falta o pilar.');
   if (!item.objective) blockers.push('Falta o objetivo.');

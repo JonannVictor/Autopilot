@@ -15,7 +15,7 @@ import type { FormState } from '@/lib/auth/form-state';
 import { listServices, RecordNotWritableError } from '@/lib/brand/repository';
 import { CONTENT_FORMATS, type ContentFormat } from '@/lib/content/constants';
 import { approveContent, deleteContentDraft, getContentItem, reopenContent, updateContentDraft } from '@/lib/content/repository';
-import { approvalBlockers } from '@/lib/content/review';
+import { APPROVED_NOT_DELETABLE_MESSAGE, approvalBlockers, canDeleteContent, isApprovedDeleteError } from '@/lib/content/review';
 import { parseApprovalForm, parseContentEditForm, parseContentIdForm, type ContentField } from '@/lib/content/validation';
 import { getCurrentOrganization } from '@/lib/organization/current';
 import { canApproveContent, canWorkOnContentDrafts } from '@/lib/organization/roles';
@@ -43,6 +43,7 @@ async function authorize(allowed: (role: OrgRole) => boolean = canWorkOnContentD
 
 function writeError(scope: string, error: unknown): string {
   if (error instanceof RecordNotWritableError) return GONE;
+  if (isApprovedDeleteError(error)) return APPROVED_NOT_DELETABLE_MESSAGE;
   const code = (error as { code?: string } | null)?.code;
   if (code === '42501') return FORBIDDEN;
   // CHECK or lifecycle trigger: only reachable if app and database rules drift apart.
@@ -105,6 +106,9 @@ export async function deleteContentDraftAction(_prev: FormState, formData: FormD
   if (!id.ok) return { error: id.fieldErrors.id };
 
   try {
+    const item = await getContentItem(supabase, organizationId, id.data);
+    if (!item) return { error: GONE };
+    if (!canDeleteContent(item.status)) return { error: APPROVED_NOT_DELETABLE_MESSAGE };
     await deleteContentDraft(supabase, organizationId, id.data);
   } catch (error) {
     return { error: writeError('delete draft', error) };
