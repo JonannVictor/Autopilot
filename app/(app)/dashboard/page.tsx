@@ -1,18 +1,25 @@
-import { CalendarDays, CheckCircle2, Sparkles, Target } from 'lucide-react';
+import { Sparkles, Target } from 'lucide-react';
 import Link from 'next/link';
-import { generateStarterContent } from '@/lib/ai/engine';
+import { formatPlannedDate, STATUS_LABELS } from '@/components/content/labels';
 import { getBrandContext } from '@/lib/brand/server';
+import { CONTENT_FORMAT_LABELS } from '@/lib/content/constants';
+import { listContentItems } from '@/lib/content/repository';
 import { requireCurrentOrganization } from '@/lib/organization/current';
 import { ROLE_LABELS } from '@/lib/organization/roles';
 import { STRATEGY_PERIOD_DAYS } from '@/lib/strategy/constants';
 import { getCurrentStrategy } from '@/lib/strategy/server';
+import { createClient } from '@/lib/supabase/server';
 
 export default async function Dashboard() {
   const { organization, role } = await requireCurrentOrganization();
-  const [brand, strategy] = await Promise.all([getBrandContext(), getCurrentStrategy()]);
-  // Placeholder posts until the Content Engine generates real ones from the active strategy.
-  const posts = generateStarterContent(brand);
-  const frequency = strategy?.frequency ?? brand.settings.postingFrequency;
+  const [brand, strategy, items] = await Promise.all([
+    getBrandContext(),
+    getCurrentStrategy(),
+    createClient().then((supabase) => listContentItems(supabase, organization.id, { limit: 50 })),
+  ]);
+  // The frequency configured in /settings: what the Content Engine plans with.
+  const frequency = brand.settings.postingFrequency;
+  const upcoming = items.filter((item) => item.status === 'draft').slice(0, 3);
   const perCycle = (frequency.posts + frequency.stories + frequency.reels) * (STRATEGY_PERIOD_DAYS / 7);
   const details = [organization.segment, organization.city, ROLE_LABELS[role]].filter(Boolean).join(' · ');
 
@@ -84,29 +91,37 @@ export default async function Dashboard() {
 
       <section className="section">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2>Primeiros conteúdos da estratégia</h2>
+          <h2>Próximos rascunhos</h2>
           <Link className="btn primary" href="/content">
             <Sparkles size={16} /> Ver conteúdos
           </Link>
         </div>
-        <div className="content-grid">
-          {posts.map((p, i) => (
-            <article className="card post" key={i}>
-              <span className="post-type">{p.type}</span>
-              <h3>{p.title}</h3>
-              <p>{p.caption}</p>
-              <span className="pill">{p.reason}</span>
-              <div className="cta">
-                <button className="btn">
-                  <CheckCircle2 size={16} /> Aprovar
-                </button>
-                <button className="btn">
-                  <CalendarDays size={16} /> Agendar
-                </button>
-              </div>
-            </article>
-          ))}
-        </div>
+        {upcoming.length === 0 ? (
+          <div className="card">
+            <p className="hint">
+              {strategy
+                ? 'Nenhum rascunho ainda. Gere a primeira semana de conteúdos a partir da estratégia ativa.'
+                : 'Os conteúdos seguem a estratégia ativa: crie e ative uma estratégia primeiro.'}
+            </p>
+          </div>
+        ) : (
+          <div className="content-grid">
+            {upcoming.map((item) => (
+              <article className="card post" key={item.id}>
+                <span className="post-type">
+                  {CONTENT_FORMAT_LABELS[item.format as keyof typeof CONTENT_FORMAT_LABELS] ?? item.format}
+                  {item.plannedDate && ` · ${formatPlannedDate(item.plannedDate)}`}
+                </span>
+                <h3>{item.title}</h3>
+                {item.concept && <p>{item.concept}</p>}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {item.pillar && <span className="pill">{item.pillar}</span>}
+                  <span className="pill">{STATUS_LABELS[item.status]}</span>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
     </main>
   );

@@ -57,12 +57,15 @@ app/
   auth/                 route handlers: /auth/callback (PKCE), /auth/confirm (token_hash), /auth/signout
   onboarding/           criação da primeira organização
   (app)/                dashboard, marca, estratégia, conteúdos, calendário, configurações (exigem organização)
-  api/                  /api/brand/analysis e /api/strategy/generate (NDJSON com progresso)
+  api/                  /api/brand/analysis, /api/strategy/generate, /api/content/generate e
+                        /api/content/regenerate (NDJSON com progresso)
 components/
   app/                  componentes da área logada
   auth/, onboarding/    formulários (useActionState)
   brand/                formulário do Brand Brain, listas, cores, serviços
   strategy/             geração (progresso), rascunho editável, visualização da estratégia
+  content/              geração da semana (progresso), card com edição/exclusão/regeneração
+  settings/             formulário da frequência semanal
 lib/
   auth/                 sessão (getUser), redirect seguro, rotas públicas, validação, erros
   organization/         organização atual, repositório (RLS), validação do onboarding, roles
@@ -73,10 +76,13 @@ lib/
   brand/extraction/     BrandExtraction: schema (Zod), prompt, chamada via AI Router, validação
   strategy/             Strategy Engine: prompt, schema, validação, prontidão do Brand Brain, repositório (RLS),
                         estratégia ativa (server.ts)
+  settings/             frequência semanal: limites, parser, validação, repositório (RLS)
+  content/              Content Engine: planejador, prompt, schema, validação (claims, repetição),
+                        repositório (RLS), insumos (inputs.ts)
   research/             CompanyResearch: segurança de URL (SSRF), fetch seguro, HTML → texto, páginas
   ai/                   camada de IA: tarefas, catálogo de modelos, AI Router, AIService (fallback),
                         providers (anthropic/openai/google), medição de gerações (custo), limite por
-                        organização (limiter.ts); tipos do Brand Context e conteúdo provisório (engine.ts)
+                        organização (limiter.ts); tipos do Brand Context
   supabase/             clients server/browser, env e refresh de sessão do proxy
 types/database.ts       tipos gerados do schema real (`supabase gen types`) — não editar à mão
 types/domain.ts         uniões literais dos CHECK constraints (role, status, type…)
@@ -272,6 +278,86 @@ Brand Context → prontidão → AI Router (marketing_strategy) → validação 
 - CHECKs de tamanho em objetivo, resumo, pilares (≤ 8, ≤ 16 KB), formatos, frequência, `generation_meta` e
   período (≤ 92 dias). Os limites do app (`lib/strategy/constants.ts`) são iguais ou mais rígidos.
 
+## Configurações (Fase 6, etapa 1)
+
+`/settings` edita a **frequência semanal** da organização — posts, stories e reels por semana — em
+`organization_settings.posting_frequency`. É o que a Content Engine usa para planejar cada semana (a
+estratégia guarda só uma cópia de referência do momento em que foi criada).
+
+- **Limites:** posts 0–7, stories 0–14, reels 0–7, pelo menos 1 conteúdo por semana
+  (`lib/settings/frequency.ts`). A migration 0014 repete os mesmos limites como CHECK (chaves exatas,
+  inteiros JSON), então uma escrita direta pela Data API também é recusada.
+- **Server Action** (`app/(app)/settings/actions.ts`): sessão → organização atual → `canManageSettings`
+  (owner/admin) → validação Zod → escrita com o client do usuário (RLS 0004). Members veem os valores em
+  modo leitura. Página com valores atuais, carregamento (`loading.tsx`), erro de leitura, "Salvando…",
+  mensagens de sucesso/erro e aviso de alterações não salvas.
+- Nesta etapa não há outras configurações (o nível de autonomia saiu da tela: publicação automática
+  não existe ainda).
+
+## Content Engine (Fase 6, etapa 2)
+
+Transforma a **estratégia ativa** num plano concreto de conteúdo. Página `/content`.
+
+```
+Brand Brain + estratégia ativa + frequência + histórico
+  → planejador (código)  → AI Router (content_planning, structured output + Zod)
+  → validação própria    → rascunhos (content_items, status draft)
+```
+
+- **Planejador determinístico (`lib/content/plan.ts`)** — a IA não decide a distribuição:
+  - **janela:** a próxima semana do ciclo da estratégia ainda não planejada (de hoje, ou do dia seguinte
+    ao último conteúdo planejado da estratégia; nunca além do fim do ciclo; última semana proporcional);
+  - **formatos:** exatamente a frequência configurada em `/settings`;
+  - **pilares:** os percentuais da estratégia sobre o **ciclo inteiro** — cada geração compensa o que as
+    anteriores já produziram (e, em segundo plano, equilibra pilares dentro de cada formato); em 4 semanas
+    cada pilar fica a no máximo 1 conteúdo da meta;
+  - **datas:** cada formato espalhado pela semana; **sugestões:** temas do pilar e serviços ativos do pilar,
+    os menos usados no ciclo primeiro.
+- **IA:** tarefa `content_planning` (complex, esforço baixo). Os slots vão em grupos de até 5 por
+  chamada, em paralelo (cada chamada fica bem abaixo do timeout do provider); se um grupo falha, os outros
+  são salvos e o usuário é avisado. O prompt recebe Brand Brain, estratégia, histórico recente (40) e os
+  slots como dado (`<brand_context>`, `<strategy>`, `<history>`, `<slots>`). `ai_generations` registra
+  `feature: content_generation` / `content_regeneration`.
+- **Cada conteúdo:** formato, pilar, tema, objetivo (alcance, engajamento, autoridade, conversão,
+  relacionamento), serviço relacionado (opcional), ideia/conceito, título/gancho, legenda (post, reel),
+  roteiro (telas do story, cenas do reel), CTA, direção visual, data planejada e status `draft`.
+- **Validação (`lib/content/validate.ts`)**, nunca confia no modelo: um conteúdo por slot, com formato,
+  pilar e data do plano; limites de tamanho; textos obrigatórios por formato; **palavras proibidas**
+  (no título/tema descartam o conteúdo; no resto, a frase sai); **serviços** só ativos do Brand Brain
+  (inativo ou inventado perde o vínculo, com aviso); **repetição** (`dedupe.ts`: similaridade de
+  palavras de título/tema contra o histórico da organização e contra o próprio lote).
+- **Informação comercial (`lib/content/claims.ts`):** preços (só os dos serviços ativos), promoções,
+  descontos e gratuidades, horários e dias de atendimento, endereço/CEP, telefone/site/e-mail/@, resultados
+  e números (%, "mais de N clientes", anos de experiência, antes e depois), garantias e serviços inativos
+  só passam se o Brand Brain disser o mesmo. Caso contrário a frase é removida (com aviso no conteúdo);
+  no título/tema, o conteúdo é descartado.
+- **Endpoints:** `POST /api/content/generate` (próxima semana) e `POST /api/content/regenerate`
+  (`{"contentId"}`: reescreve um rascunho no mesmo slot; a nova versão precisa ser diferente). NDJSON:
+  `preparing`, `writing`, `validating`, `saving`. Verificações: mesma origem → sessão → organização atual
+  → role → Brand Brain pronto → estratégia ativa → semana a planejar (`409 cycle_complete`) → provider
+  disponível → limite por organização (geração: 1 por vez, 5/15 min; regeneração: 20/15 min). Regenerar
+  só vale para rascunho da estratégia ativa da organização atual (`409 not_regenerable`).
+- **Server Actions** (`app/(app)/content/actions.ts`): editar e excluir rascunho. Sessão → organização →
+  role → o rascunho precisa ser **desta** organização e estar em `draft` → validação (pilar da estratégia
+  ativa, serviço ativo, textos do formato, limites) → escrita com o client do usuário.
+- **Roles:** gerar, editar, regenerar e excluir **rascunhos** é trabalho de qualquer membro (RLS 0007);
+  aprovar/agendar continua sendo de owner/admin e não faz parte desta etapa. Nada é publicado.
+- **UI `/content`:** gerador com a próxima janela e as contagens por formato, resumo do ciclo (pilar:
+  realizado × meta; formatos), conteúdos agrupados por semana com formato, pilar, objetivo, serviço,
+  status, avisos da validação, edição inline, regenerar e excluir. O dashboard mostra a frequência
+  configurada e os próximos rascunhos (o conteúdo provisório `lib/ai/engine.ts` foi removido).
+
+### content_items (0015)
+- Novas colunas: `objective` (CHECK nos 5 valores), `concept`, `script`, `service_id` (FK composta
+  `(service_id, organization_id)` → `services`: nunca aponta para serviço de outra organização; `on delete
+  set null`) e `planned_date` (o dia planejado; `scheduled_at` fica para o futuro agendador).
+- CHECKs de tamanho: título 1–200, tema ≤ 200, pilar ≤ 60, conceito ≤ 1000, legenda ≤ 2200, roteiro ≤ 4000,
+  CTA ≤ 300, direção visual ≤ 1000, `content_hash` hexadecimal, `generation_meta` ≤ 8 KB. Os limites do app
+  (`lib/content/constants.ts`) são iguais ou mais rígidos.
+- Ciclo de vida (trigger `private.enforce_content_lifecycle`, escritas de usuário): todo conteúdo novo
+  nasce `draft`, inclusive de owner; usuário nunca publica (entrar em `published` ou gravar `published_at`
+  é do backend/publicador, via service role). `UPDATE (published_at)` também foi revogado de `authenticated`.
+
 ## Camada de IA (`lib/ai`)
 
 As features pedem uma **tarefa**, nunca um provider:
@@ -317,7 +403,7 @@ Helpers `private.is_org_member()` / `private.has_org_role()` ficam num schema n�
 Organizações são criadas pela RPC `public.create_organization()`, que também cria a
 membership `owner`, o `brand_profile` e as `organization_settings`.
 
-Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0013 aplicadas.
+Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0015 aplicadas.
 
 ### Migrations
 Os arquivos seguem o formato do Supabase CLI, `<versão>_<nome>.sql` (regex `^([0-9]+)_(.*)\.sql$`).
@@ -347,6 +433,11 @@ organização. `anon` não tem acesso. Linhas saem junto com a organização (ca
 Com o AI Router, cada tentativa de provider é uma linha; `task` (0012) é a tarefa roteada
 (ex.: `brand_analysis`) e `feature` a funcionalidade que pediu (ex.: `brand_extraction`).
 Complexidade, número da tentativa, rota e fallback ficam em `metadata`.
+
+### Frequência semanal (0014)
+`organization_settings.posting_frequency` só aceita `{"posts", "stories", "reels"}` inteiros (posts 0–7,
+stories 0–14, reels 0–7, total ≥ 1), verificado por `private.is_valid_posting_frequency` num CHECK. Linhas
+fora do formato voltaram ao padrão (3/4/1). Escrita continua só para owner/admin (0004).
 
 ### Limites do Brand Brain (0010)
 CHECKs de tamanho e formato em `organizations` (segmento, cidade, descrição), `brand_profiles`
@@ -380,6 +471,11 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   Strategy Engine (`strategy.test.ts`): prontidão, prompt, validação da resposta (limites, palavras
   proibidas, serviços conhecidos, percentuais), geração com provider falso atrás do Router, erros,
   formulário do rascunho e leitura das linhas.
+  Configurações (`settings.test.ts`): validação da frequência, parser, Brand Context e roles.
+  Content Engine (`content.test.ts`): janela, formatos pela frequência, distribuição de pilares (semana e
+  ciclo de 4 semanas), compensação, sugestões, bloqueio de informação comercial, repetição, validação da
+  resposta (slots, formatos, palavras proibidas, serviços, limites), geração e regeneração com provider
+  falso atrás do Router (structured output, Zod, grupos paralelos, falha parcial), erros, formulário e linhas.
 - `npm run test:integration` — contra o Supabase real e o app rodando:
   - `tests/integration/supabase.test.ts`: anon, profile, primeira organização, limite, isolamento
     entre organizações, bypass por `organization_id`, múltiplas organizações e role, owner único e
@@ -398,6 +494,15 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   - `tests/integration/strategy-app.test.ts`: `/api/strategy/generate` (origem, sessão, member, Brand Brain
     incompleto) e as Server Actions de `/strategy` por HTTP (validação, salvar, ativar, descartar, member e
     id de outra organização). A geração real só roda com `TEST_STRATEGY_GENERATION=1` e uma chave de IA no app.
+  - `tests/integration/content.test.ts`: 0014/0015 com o Supabase real: frequência (owner salva, CHECK,
+    member só lê, outra organização), rascunhos ligados à estratégia, nascer `draft`, usuário não publica,
+    serviço de outra organização, CHECKs, editar/regenerar/excluir só rascunho, member em rascunhos,
+    isolamento e anon.
+  - `tests/integration/content-app.test.ts`: `/settings` por HTTP (valores, validação, salvar, member), guardas
+    de `/api/content/generate` e `/regenerate` (origem, sessão, Brand Brain, sem estratégia, ciclo completo,
+    outra organização, aprovado) e as Server Actions de `/content` (validação, salvar, excluir, member, id
+    de outra organização). A geração e a regeneração reais só rodam com `TEST_CONTENT_GENERATION=1` e uma
+    chave de IA no app.
   - `tests/integration/brand-analysis-app.test.ts`: "Preencher com IA" por HTTP: origem, sessão,
     member, URLs maliciosas, payload arbitrário, análise sem salvar, aprovação com dados editados,
     recarregar, sem duplicar serviços, `organization_id` adulterado e outra organização. A aprovação
@@ -416,5 +521,5 @@ quantas vezes quiser. As contas de teste **não podem ser donas de organizaçõe
 for owner de outra organização, os testes param sem apagar nada.
 
 ## Próximo passo
-Content Engine: gerar conteúdos (`content_items`) a partir da estratégia ativa (`getCurrentStrategy()`),
-substituindo o conteúdo provisório de `lib/ai/engine.ts`.
+Validar o cérebro de conteúdo com empresas reais (qualidade das peças, avisos da validação, distribuição).
+Depois: aprovação/revisão de conteúdo, calendário e, só então, Creative Engine e publicação.

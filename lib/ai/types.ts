@@ -51,12 +51,3 @@ export type BrandContextGap =
   | 'colors'
   | 'logo'
   | 'context';
-
-export type GeneratedContent = {
-  type: 'post' | 'story' | 'reel';
-  title: string;
-  caption: string;
-  cta: string;
-  visualBrief: string;
-  reason: string;
-};

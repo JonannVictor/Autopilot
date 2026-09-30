@@ -38,3 +38,7 @@ export type GenerationLimiter = ReturnType<typeof createGenerationLimiter>;
 export const brandAnalysisLimiter = createGenerationLimiter();
 /** Strategy Engine. */
 export const strategyLimiter = createGenerationLimiter();
+/** Content Engine: a week of content per generation. */
+export const contentLimiter = createGenerationLimiter();
+/** Content Engine: one draft rewritten per call (cheaper, used more often). */
+export const contentRegenerationLimiter = createGenerationLimiter({ max: 20 });

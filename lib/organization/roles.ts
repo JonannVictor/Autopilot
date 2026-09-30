@@ -21,3 +21,20 @@ export function canEditBrand(role: OrgRole): boolean {
 export function canManageStrategy(role: OrgRole): boolean {
   return role === 'owner' || role === 'admin';
 }
+
+/**
+ * Who may change the organization settings (weekly frequency). Mirrors the RLS
+ * policies of migration 0004 (members only read settings).
+ */
+export function canManageSettings(role: OrgRole): boolean {
+  return role === 'owner' || role === 'admin';
+}
+
+/**
+ * Who may generate, edit, regenerate and delete content drafts. Drafts are
+ * working state: every member works on them (RLS of migration 0007).
+ * Approving, scheduling and publishing are not part of this phase.
+ */
+export function canWorkOnContentDrafts(role: OrgRole): boolean {
+  return role === 'owner' || role === 'admin' || role === 'member';
+}

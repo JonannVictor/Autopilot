@@ -178,17 +178,22 @@ export type Database = {
           approved_at: string | null
           approved_by: string | null
           caption: string | null
+          concept: string | null
           content_hash: string | null
           created_at: string
           created_by: string | null
           cta: string | null
           generation_meta: Json
           id: string
+          objective: string | null
           organization_id: string
           pillar: string | null
+          planned_date: string | null
           platform: string
           published_at: string | null
           scheduled_at: string | null
+          script: string | null
+          service_id: string | null
           status: string
           strategy_id: string | null
           title: string
@@ -201,17 +206,22 @@ export type Database = {
           approved_at?: string | null
           approved_by?: string | null
           caption?: string | null
+          concept?: string | null
           content_hash?: string | null
           created_at?: string
           created_by?: string | null
           cta?: string | null
           generation_meta?: Json
           id?: string
+          objective?: string | null
           organization_id: string
           pillar?: string | null
+          planned_date?: string | null
           platform?: string
           published_at?: string | null
           scheduled_at?: string | null
+          script?: string | null
+          service_id?: string | null
           status?: string
           strategy_id?: string | null
           title: string
@@ -224,17 +234,22 @@ export type Database = {
           approved_at?: string | null
           approved_by?: string | null
           caption?: string | null
+          concept?: string | null
           content_hash?: string | null
           created_at?: string
           created_by?: string | null
           cta?: string | null
           generation_meta?: Json
           id?: string
+          objective?: string | null
           organization_id?: string
           pillar?: string | null
+          planned_date?: string | null
           platform?: string
           published_at?: string | null
           scheduled_at?: string | null
+          script?: string | null
+          service_id?: string | null
           status?: string
           strategy_id?: string | null
           title?: string
@@ -264,6 +279,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "organizations"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_items_service_fk"
+            columns: ["service_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "services"
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "content_items_strategy_id_organization_id_fkey"

@@ -1,7 +1,8 @@
 // What the product asks the AI to do, independent of any provider. Features
 // name a task (and may raise its complexity); the router turns that into a
-// provider/model. Only brand_analysis is wired today: the other tasks declare
-// where upcoming features (Strategy, Content) will land.
+// provider/model. Wired today: brand_analysis (Brand Brain), marketing_strategy
+// (Strategy Engine) and content_planning (Content Engine); the other tasks
+// declare where upcoming features will land.
 
 import type { ProviderId } from './models';
 

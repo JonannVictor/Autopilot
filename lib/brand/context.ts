@@ -11,7 +11,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { BrandContext, BrandContextGap } from '@/lib/ai/types';
 import type { Organization } from '@/lib/organization/repository';
 import type { AutonomyLevel } from '@/types/domain';
-import type { Database, Json } from '@/types/database';
+import { parsePostingFrequency } from '@/lib/settings/frequency';
+import type { Database } from '@/types/database';
 import { getBrandProfile, listServices, toBrandProfile } from './repository';
 import type { BrandProfile, OrganizationSettingsRow, Service } from './types';
 
@@ -23,9 +24,6 @@ export type BrandContextSource = {
   services: Service[];
   settings: Pick<OrganizationSettingsRow, 'autonomy_level' | 'posting_frequency'> | null;
 };
-
-/** Same defaults as organization_settings (migration 0004). */
-const DEFAULT_FREQUENCY = { posts: 3, stories: 4, reels: 1 };
 
 const COMPLETENESS_CHECKS: BrandContextGap[] = [
   'description',
@@ -39,15 +37,6 @@ const COMPLETENESS_CHECKS: BrandContextGap[] = [
   'logo',
   'context',
 ];
-
-function frequency(value: Json | undefined): BrandContext['settings']['postingFrequency'] {
-  const source = typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {};
-  const read = (key: keyof typeof DEFAULT_FREQUENCY) => {
-    const n = source[key];
-    return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : DEFAULT_FREQUENCY[key];
-  };
-  return { posts: read('posts'), stories: read('stories'), reels: read('reels') };
-}
 
 function autonomy(value: string | undefined): AutonomyLevel {
   return value === 'autonomous' ? 'autonomous' : 'assisted';
@@ -80,7 +69,7 @@ export function buildBrandContext({ organization, profile, services, settings }:
       .map(({ id, name, description, price }) => ({ id, name, description, price })),
     settings: {
       autonomyLevel: autonomy(settings?.autonomy_level),
-      postingFrequency: frequency(settings?.posting_frequency),
+      postingFrequency: parsePostingFrequency(settings?.posting_frequency),
     },
   };
 
