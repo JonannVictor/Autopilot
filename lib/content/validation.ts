@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { readString, type FieldErrors } from '@/lib/auth/validation';
 import { CONTENT_LIMITS, REQUIRED_TEXT, type ContentFormat } from './constants';
+import { plannedDateError } from './review';
 import type { ContentDraftEdit } from './types';
 import { parseObjective } from './validate';
 
@@ -29,6 +30,8 @@ type Parsed<T> = { ok: true; data: T } | { ok: false; fieldErrors: FieldErrors<C
 
 const idSchema = z.uuid();
 const dateSchema = z.iso.date();
+/** updated_at as PostgREST returns it, e.g. 2026-09-30T02:10:11.123456+00:00. */
+const timestampSchema = z.iso.datetime({ offset: true });
 
 const oneLine = (value: string) => value.trim().replace(/\s+/g, ' ');
 const multiline = (value: string) => value.replace(/\r\n?/g, '\n').trim();
@@ -45,9 +48,11 @@ export type ContentEditOptions = {
   pillars: string[];
   /** Service ids the draft may link to (active services, plus its current one). */
   serviceIds: string[];
+  /** When set, a changed planned date must be from today up to a year ahead. */
+  dateBounds?: { today: string; current: string | null };
 };
 
-export function parseContentEditForm(formData: FormData, { format, pillars, serviceIds }: ContentEditOptions): Parsed<{ id: string; edit: ContentDraftEdit }> {
+export function parseContentEditForm(formData: FormData, { format, pillars, serviceIds, dateBounds }: ContentEditOptions): Parsed<{ id: string; edit: ContentDraftEdit }> {
   const id = parseContentIdForm(formData);
   if (!id.ok) return id;
   const errors: FieldErrors<ContentField> = {};
@@ -77,6 +82,10 @@ export function parseContentEditForm(formData: FormData, { format, pillars, serv
   const rawDate = readString(formData, 'planned_date').trim();
   const plannedDate = rawDate || null;
   if (plannedDate && !dateSchema.safeParse(plannedDate).success) errors.plannedDate = 'Data inválida.';
+  else if (plannedDate && dateBounds) {
+    const dateError = plannedDateError(plannedDate, dateBounds);
+    if (dateError) errors.plannedDate = dateError;
+  }
 
   const uses = REQUIRED_TEXT[format];
   const caption = format === 'story' ? '' : multiline(readString(formData, 'caption'));
@@ -111,4 +120,31 @@ export function parseContentEditForm(formData: FormData, { format, pillars, serv
       },
     },
   };
+}
+
+/**
+ * Approval form: the content id and the updated_at the approver saw. Any other
+ * field a client sends (status, approved_by, organization…) is ignored.
+ */
+export function parseApprovalForm(formData: FormData): Parsed<{ id: string; expectedUpdatedAt: string }> {
+  const id = parseContentIdForm(formData);
+  if (!id.ok) return id;
+  const expected = timestampSchema.safeParse(readString(formData, 'expected_updated_at').trim());
+  if (!expected.success) return { ok: false, fieldErrors: { id: 'Versão do conteúdo inválida. Recarregue a página.' } };
+  return { ok: true, data: { id: id.data, expectedUpdatedAt: expected.data } };
+}
+
+/** Calendar "move to another day" form: content id + new planned date (validated against today). */
+export function parseRescheduleForm(
+  formData: FormData,
+  { today, current }: { today: string; current: string | null },
+): Parsed<{ id: string; plannedDate: string }> {
+  const id = parseContentIdForm(formData);
+  if (!id.ok) return id;
+  const plannedDate = readString(formData, 'planned_date').trim();
+  if (!plannedDate) return { ok: false, fieldErrors: { plannedDate: 'Escolha a nova data.' } };
+  const error = plannedDateError(plannedDate, { today, current });
+  if (error) return { ok: false, fieldErrors: { plannedDate: error } };
+  if (plannedDate === current) return { ok: false, fieldErrors: { plannedDate: 'O conteúdo já está planejado para essa data.' } };
+  return { ok: true, data: { id: id.data, plannedDate } };
 }

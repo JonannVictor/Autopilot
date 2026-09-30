@@ -173,6 +173,67 @@ export type Database = {
           },
         ]
       }
+      content_item_versions: {
+        Row: {
+          changed_fields: string[]
+          content_id: string
+          created_at: string
+          created_by: string | null
+          event: string
+          id: string
+          organization_id: string
+          snapshot: Json
+          status: string
+          version: number
+        }
+        Insert: {
+          changed_fields?: string[]
+          content_id: string
+          created_at?: string
+          created_by?: string | null
+          event: string
+          id?: string
+          organization_id: string
+          snapshot: Json
+          status: string
+          version: number
+        }
+        Update: {
+          changed_fields?: string[]
+          content_id?: string
+          created_at?: string
+          created_by?: string | null
+          event?: string
+          id?: string
+          organization_id?: string
+          snapshot?: Json
+          status?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_item_versions_content_id_organization_id_fkey"
+            columns: ["content_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "content_items"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "content_item_versions_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_item_versions_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       content_items: {
         Row: {
           approved_at: string | null

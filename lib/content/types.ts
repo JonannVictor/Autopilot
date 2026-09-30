@@ -79,6 +79,9 @@ export type ContentItem = {
   status: ContentStatus;
   plannedDate: string | null;
   generation: ContentGeneration | null;
+  /** Stamped by the database at approval (0007); null outside approved states. */
+  approvedBy: string | null;
+  approvedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };

@@ -16,10 +16,13 @@ import {
   type ContentFormat,
   type ContentStage,
 } from '@/lib/content/constants';
+import { approvalBlockers, isApproved, manuallyChangedFields, type ContentSnapshot, type ContentVersion } from '@/lib/content/review';
 import type { ContentItem } from '@/lib/content/types';
 import type { ContentField } from '@/lib/content/validation';
+import { formatDateTime } from '@/components/strategy/strategy-view';
 import { runContentRegeneration } from './content-client';
 import { formatPlannedDate, STATUS_LABELS } from './labels';
+import { ApproveButton, ContentHistory, ReopenButton } from './review-actions';
 
 const L = CONTENT_LIMITS;
 
@@ -38,18 +41,34 @@ export type ContentCardProps = {
   pillars: string[];
   /** Services the draft may link to (active ones, plus its current one). */
   services: { id: string; name: string }[];
+  /** The user may approve drafts and reopen approved content (owner/admin). */
+  canApprove: boolean;
+  /** History of the piece, oldest first. */
+  versions: ContentVersion[];
+  /** Display names of the people in the history / approval. */
+  people: Record<string, string>;
+  /** The text the AI last wrote (when people changed it afterwards). */
+  aiSnapshot: ContentSnapshot | null;
 };
 
 export function ContentCard(props: ContentCardProps) {
   const { item, serviceName } = props;
   const format = item.format;
   const warnings = item.generation?.warnings ?? [];
+  const manualFields = manuallyChangedFields(props.versions);
+  const approved = isApproved(item.status);
+  const openTexts = !approved;
 
   return (
-    <article className="card content-card" aria-labelledby={`content-${item.id}-title`}>
+    <article id={`content-${item.id}`} className="card content-card" aria-labelledby={`content-${item.id}-title`}>
       <header className="content-card-head">
         <span className={`format-badge ${format}`}>{FORMAT_LABEL[format] ?? format}</span>
         {item.plannedDate && <span className="hint">{formatPlannedDate(item.plannedDate)}</span>}
+        {manualFields.length > 0 && (
+          <span className="pill edited-tag" title={`Alterado depois da IA: ${manualFields.join(', ')}`}>
+            Editado manualmente
+          </span>
+        )}
         <span className={`pill status-${item.status}`}>{STATUS_LABELS[item.status]}</span>
       </header>
 
@@ -68,13 +87,13 @@ export function ContentCard(props: ContentCardProps) {
       {item.concept && <p className="content-concept">{item.concept}</p>}
 
       {item.script && (
-        <details className="content-text">
+        <details className="content-text" open={openTexts}>
           <summary>{SCRIPT_LABELS[format as ContentFormat] ?? 'Roteiro'}</summary>
           <p className="pre">{item.script}</p>
         </details>
       )}
       {item.caption && (
-        <details className="content-text">
+        <details className="content-text" open={openTexts}>
           <summary>Legenda</summary>
           <p className="pre">{item.caption}</p>
         </details>
@@ -92,6 +111,7 @@ export function ContentCard(props: ContentCardProps) {
 
       {warnings.length > 0 && (
         <div className="alert info" role="note">
+          <strong>Avisos da validação</strong>
           <ul className="plain-list">
             {warnings.map((warning) => (
               <li key={warning}>{warning}</li>
@@ -100,12 +120,32 @@ export function ContentCard(props: ContentCardProps) {
         </div>
       )}
 
+      {approved && item.approvedAt && (
+        <p className="approval-note">
+          ✓ Aprovado{item.approvedBy && props.people[item.approvedBy] ? ` por ${props.people[item.approvedBy]}` : ''} em {formatDateTime(item.approvedAt)}
+        </p>
+      )}
+
       {props.editable && <DraftActions {...props} />}
+      {!props.editable && item.status === 'draft' && <p className="hint">Somente leitura.</p>}
+      {approved && (
+        <div className="content-actions">
+          {props.canApprove && item.status === 'approved' ? (
+            <div className="cta">
+              <ReopenButton item={item} />
+            </div>
+          ) : (
+            <p className="hint">Conteúdo aprovado não é editado diretamente. Para alterar, um proprietário ou administrador precisa reabri-lo para revisão.</p>
+          )}
+        </div>
+      )}
+
+      <ContentHistory versions={props.versions} people={props.people} aiSnapshot={props.aiSnapshot} manualFields={manualFields} />
     </article>
   );
 }
 
-function DraftActions({ item, regenerable, pillars, services }: ContentCardProps) {
+function DraftActions({ item, regenerable, pillars, services, canApprove }: ContentCardProps) {
   const [saveState, save, saving] = useActionState<FormState<ContentField>, FormData>(saveContentDraftAction, initialFormState);
   const [deleteState, remove, deleting] = useActionState<FormState, FormData>(deleteContentDraftAction, initialFormState);
   const [regen, setRegen] = useState<{ stage: ContentStage } | { error: string } | null>(null);
@@ -146,6 +186,7 @@ function DraftActions({ item, regenerable, pillars, services }: ContentCardProps
       </details>
 
       <div className="cta">
+        {canApprove && <ApproveButton item={item} blockers={approvalBlockers(item)} />}
         {regenerable && (
           <button type="button" className="btn small" onClick={regenerate} disabled={busy}>
             {regen && 'stage' in regen ? <Loader2 size={14} className="spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}{' '}
@@ -166,6 +207,8 @@ function DraftActions({ item, regenerable, pillars, services }: ContentCardProps
           </button>
         </form>
       </div>
+
+      {!canApprove && <p className="hint">A aprovação é feita por um proprietário ou administrador.</p>}
 
       <div aria-live="polite">
         {regen && 'error' in regen && (

@@ -8,16 +8,31 @@ import { CONTENT_FORMAT_LABELS, CONTENT_FORMATS, FORMAT_FREQUENCY_KEY } from '@/
 import { cycleItems, planNextBatch } from '@/lib/content/engine';
 import { CONTENT_ERROR_MESSAGES } from '@/lib/content/errors';
 import { loadContentInputs, type LoadedContentInputs } from '@/lib/content/inputs';
-import { listContentItems } from '@/lib/content/repository';
+import { listContentItems, listContentVersions, loadPeopleNames, loadVersionSnapshots } from '@/lib/content/repository';
+import { isApproved, lastAIVersion, manualEditsSinceAI, type ContentSnapshot, type ContentVersion } from '@/lib/content/review';
 import type { ContentItem } from '@/lib/content/types';
 import { requireCurrentOrganization } from '@/lib/organization/current';
-import { canWorkOnContentDrafts } from '@/lib/organization/roles';
+import { canApproveContent, canWorkOnContentDrafts } from '@/lib/organization/roles';
 import { strategyReadiness } from '@/lib/strategy/readiness';
 import type { ContentStrategy } from '@/lib/strategy/types';
 import type { PostingFrequency } from '@/lib/settings/frequency';
 import { createClient } from '@/lib/supabase/server';
 
 type Batch = { key: string; start: string | null; end: string | null; items: ContentItem[] };
+
+/** Review tabs of /content (?status=…). */
+const REVIEW_TABS = [
+  { key: 'all', label: 'Todos' },
+  { key: 'review', label: 'Para revisar' },
+  { key: 'approved', label: 'Aprovados' },
+] as const;
+type ReviewTab = (typeof REVIEW_TABS)[number]['key'];
+
+function inTab(item: ContentItem, tab: ReviewTab): boolean {
+  if (tab === 'review') return item.status === 'draft' || item.status === 'review';
+  if (tab === 'approved') return isApproved(item.status);
+  return true;
+}
 
 /** Items generated together (same batch) form a week of the plan; manual/older items group by themselves. */
 function groupByBatch(items: ContentItem[]): Batch[] {
@@ -35,21 +50,39 @@ function groupByBatch(items: ContentItem[]): Batch[] {
   return [...batches.values()].sort((a, b) => (a.start ?? '9999').localeCompare(b.start ?? '9999'));
 }
 
-export default async function ContentPage() {
+export default async function ContentPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   // Organization and role come from the server-side membership, never from the URL.
   const { organization, role } = await requireCurrentOrganization();
   const canWork = canWorkOnContentDrafts(role);
+  const canApprove = canApproveContent(role);
+  const rawTab = (await searchParams).status;
+  const tab: ReviewTab = REVIEW_TABS.find((candidate) => candidate.key === rawTab)?.key ?? 'all';
   const supabase = await createClient();
 
   let inputs: LoadedContentInputs;
   let items: ContentItem[];
   let services: Service[];
+  let versions: Map<string, ContentVersion[]>;
+  let people: Record<string, string>;
+  let aiSnapshots: Map<string, ContentSnapshot>;
   try {
-    [inputs, items, services] = await Promise.all([
+    [inputs, items, services, versions] = await Promise.all([
       loadContentInputs(supabase, organization.id),
       listContentItems(supabase, organization.id),
       listServices(supabase, organization.id),
+      listContentVersions(supabase, organization.id),
     ]);
+    // What the AI wrote, for pieces people changed afterwards.
+    const aiVersionIds = [...versions.values()].filter((list) => manualEditsSinceAI(list).length > 0).map((list) => lastAIVersion(list)?.id ?? '');
+    const peopleIds = [...items.map((item) => item.approvedBy), ...[...versions.values()].flat().map((version) => version.createdBy)].filter(
+      (id): id is string => Boolean(id),
+    );
+    const [snapshots, names] = await Promise.all([
+      loadVersionSnapshots(supabase, organization.id, aiVersionIds.filter(Boolean)),
+      loadPeopleNames(supabase, peopleIds),
+    ]);
+    aiSnapshots = snapshots;
+    people = Object.fromEntries(names);
   } catch (error) {
     console.error('[content] load failed', error);
     return (
@@ -78,6 +111,12 @@ export default async function ContentPage() {
   const serviceNames = new Map(services.map((service) => [service.id, service.name]));
   const activeServices = services.filter((service) => service.active).map(({ id, name }) => ({ id, name }));
   const strategyPillars = strategy?.pillars.map((pillar) => pillar.name) ?? [];
+  const counts: Record<ReviewTab, number> = {
+    all: items.length,
+    review: items.filter((item) => inTab(item, 'review')).length,
+    approved: items.filter((item) => inTab(item, 'approved')).length,
+  };
+  const shown = items.filter((item) => inTab(item, tab));
 
   return (
     <main className="main">
@@ -87,6 +126,40 @@ export default async function ContentPage() {
         {canWork && <ContentGenerator blocked={blocked} next={next} />}
 
         {strategy && inputs.ok && <CycleSummary strategy={strategy} frequency={inputs.context.settings.postingFrequency} cycle={cycleItems(inputs.history, strategy.id)} />}
+
+        {items.length > 0 && (
+          <section className="card review-bar" aria-label="Revisão">
+            <nav className="review-tabs" aria-label="Filtrar por status">
+              {REVIEW_TABS.map(({ key, label }) => (
+                <Link
+                  key={key}
+                  href={key === 'all' ? '/content' : `/content?status=${key}`}
+                  className={`review-tab${key === tab ? ' active' : ''}`}
+                  aria-current={key === tab ? 'page' : undefined}
+                >
+                  {label} <span className="review-count">{counts[key]}</span>
+                </Link>
+              ))}
+            </nav>
+            <p className="hint">
+              {counts.review === 0
+                ? 'Nenhum rascunho aguardando revisão.'
+                : canApprove
+                  ? `${counts.review} ${counts.review === 1 ? 'rascunho aguarda' : 'rascunhos aguardam'} revisão e aprovação.`
+                  : `${counts.review} ${counts.review === 1 ? 'rascunho aguarda' : 'rascunhos aguardam'} revisão. A aprovação é feita por proprietários e administradores.`}{' '}
+              Nada é publicado automaticamente.{' '}
+              <Link className="link" href="/calendar">
+                Ver no calendário
+              </Link>
+            </p>
+          </section>
+        )}
+
+        {items.length > 0 && shown.length === 0 && (
+          <section className="card">
+            <div className="empty">{tab === 'approved' ? 'Nenhum conteúdo aprovado ainda.' : 'Nenhum rascunho para revisar.'}</div>
+          </section>
+        )}
 
         {items.length === 0 ? (
           <section className="card">
@@ -105,7 +178,7 @@ export default async function ContentPage() {
             </div>
           </section>
         ) : (
-          groupByBatch(items).map((batch) => (
+          groupByBatch(shown).map((batch) => (
             <section key={batch.key} className="content-batch" aria-label={batchLabel(batch)}>
               <h2 className="strategy-heading">{batchLabel(batch)}</h2>
               <div className="content-list">
@@ -125,6 +198,10 @@ export default async function ContentPage() {
                       regenerable={editable && Boolean(strategy) && item.strategyId === strategy?.id && strategyPillars.includes(item.pillar ?? '')}
                       pillars={pillars}
                       services={cardServices}
+                      canApprove={canApprove}
+                      versions={versions.get(item.id) ?? []}
+                      people={people}
+                      aiSnapshot={aiSnapshots.get(lastAIVersion(versions.get(item.id) ?? [])?.id ?? '') ?? null}
                     />
                   );
                 })}
@@ -143,7 +220,7 @@ function Header() {
       <div>
         <div className="eyebrow">CONTENT ENGINE</div>
         <h1 className="title">Conteúdos</h1>
-        <div className="sub">O plano de conteúdo da estratégia ativa, escrito a partir do Brand Brain.</div>
+        <div className="sub">Revise, edite e aprove o plano de conteúdo da estratégia ativa. Nada é publicado automaticamente.</div>
       </div>
     </div>
   );

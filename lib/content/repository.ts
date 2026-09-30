@@ -1,10 +1,12 @@
-// Content data access (content_items). Framework-agnostic like the strategy
-// repository: receives a Supabase client running as the signed-in user.
-// Tenant isolation and permissions (every member works on drafts; approval is
-// owner/admin) are enforced by RLS (0007); "new content starts as a draft" and
-// "users never publish" by the lifecycle trigger (0015). Every query is also
-// scoped to the organization resolved on the server, and every write here
-// only touches drafts.
+// Content data access (content_items, content_item_versions). Framework-
+// agnostic like the strategy repository: receives a Supabase client running as
+// the signed-in user. Tenant isolation and permissions (every member works on
+// drafts; approval is owner/admin) are enforced by RLS (0007); "new content
+// starts as a draft" and "users never publish" by the lifecycle trigger
+// (0015); "approved content is frozen" and the history by 0016. Every query is
+// also scoped to the organization resolved on the server; content writes only
+// touch drafts, except approving (draft -> approved) and reopening
+// (approved -> draft), which only change the status.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { RecordNotWritableError } from '@/lib/brand/repository';
@@ -13,15 +15,17 @@ import type { Database, Json, Tables } from '@/types/database';
 import { CONTENT_OBJECTIVES, HISTORY_LIMITS, type ContentObjective } from './constants';
 import { contentHash } from './dedupe';
 import type { WrittenContent, WrittenDraft } from './engine';
+import { CONTENT_EVENTS, type ContentSnapshot, type ContentVersion } from './review';
 import type { ContentDraftEdit, ContentGeneration, ContentHistoryEntry, ContentItem } from './types';
 
 type Client = SupabaseClient<Database>;
 export type ContentItemRow = Tables<'content_items'>;
 
 const COLUMNS =
-  'id, organization_id, strategy_id, type, pillar, topic, objective, service_id, concept, title, caption, script, cta, visual_brief, status, planned_date, content_hash, generation_meta, created_at, updated_at';
+  'id, organization_id, strategy_id, type, pillar, topic, objective, service_id, concept, title, caption, script, cta, visual_brief, status, planned_date, content_hash, generation_meta, approved_by, approved_at, created_at, updated_at';
 
-type SelectedRow = Pick<
+type SelectedRow = Partial<Pick<ContentItemRow, 'approved_by' | 'approved_at'>> &
+  Pick<
   ContentItemRow,
   | 'id'
   | 'organization_id'
@@ -96,6 +100,8 @@ export function toContentItem(row: SelectedRow): ContentItem {
     status: row.status as ContentStatus,
     plannedDate: row.planned_date,
     generation: parseGeneration(row.generation_meta),
+    approvedBy: row.approved_by ?? null,
+    approvedAt: row.approved_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -168,6 +174,38 @@ export async function listContentItems(client: Client, organizationId: string, {
     .limit(limit);
   if (error) throw error;
   return (data ?? []).map(toContentItem);
+}
+
+/**
+ * Content planned between two days (both included), plus content with no
+ * planned day yet (`undated`), for /calendar.
+ */
+export async function listCalendarItems(
+  client: Client,
+  organizationId: string,
+  { start, end, limit = 500 }: { start: string; end: string; limit?: number },
+): Promise<{ dated: ContentItem[]; undated: ContentItem[] }> {
+  const [dated, undated] = await Promise.all([
+    client
+      .from('content_items')
+      .select(COLUMNS)
+      .eq('organization_id', organizationId)
+      .gte('planned_date', start)
+      .lte('planned_date', end)
+      .order('planned_date', { ascending: true })
+      .order('created_at', { ascending: true })
+      .limit(limit),
+    client
+      .from('content_items')
+      .select(COLUMNS)
+      .eq('organization_id', organizationId)
+      .is('planned_date', null)
+      .order('created_at', { ascending: true })
+      .limit(100),
+  ]);
+  if (dated.error) throw dated.error;
+  if (undated.error) throw undated.error;
+  return { dated: (dated.data ?? []).map(toContentItem), undated: (undated.data ?? []).map(toContentItem) };
 }
 
 export async function getContentItem(client: Client, organizationId: string, contentId: string): Promise<ContentItem | null> {
@@ -321,4 +359,117 @@ export async function deleteContentDraft(client: Client, organizationId: string,
     .select('id');
   if (error) throw error;
   if (!data || data.length === 0) throw new RecordNotWritableError('content');
+}
+
+/** Moves a draft to another planned day (the history records it as "rescheduled"). */
+export async function rescheduleContentDraft(client: Client, organizationId: string, contentId: string, plannedDate: string): Promise<ContentItem> {
+  return updateDraftRow(client, organizationId, contentId, { planned_date: plannedDate });
+}
+
+// -----------------------------------------------------------------------------
+// Approval (status only: approved_by/approved_at are stamped by the database)
+// -----------------------------------------------------------------------------
+
+/**
+ * Approves a draft exactly as the approver saw it: `expectedUpdatedAt` is the
+ * updated_at shown on the page, so a draft edited, regenerated or moved in the
+ * meantime is not approved (RecordNotWritableError) and must be reviewed again.
+ */
+export async function approveContent(client: Client, organizationId: string, contentId: string, expectedUpdatedAt: string): Promise<ContentItem> {
+  const { data, error } = await client
+    .from('content_items')
+    .update({ status: 'approved' })
+    .eq('id', contentId)
+    .eq('organization_id', organizationId)
+    .eq('status', 'draft')
+    .eq('updated_at', expectedUpdatedAt)
+    .select(COLUMNS)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new RecordNotWritableError('content');
+  return toContentItem(data);
+}
+
+/** Returns approved content to review (draft). The database clears the approval; the approved version stays in the history. */
+export async function reopenContent(client: Client, organizationId: string, contentId: string): Promise<ContentItem> {
+  const { data, error } = await client
+    .from('content_items')
+    .update({ status: 'draft' })
+    .eq('id', contentId)
+    .eq('organization_id', organizationId)
+    .eq('status', 'approved')
+    .select(COLUMNS)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new RecordNotWritableError('content');
+  return toContentItem(data);
+}
+
+// -----------------------------------------------------------------------------
+// History (content_item_versions: read-only for users, written by a trigger)
+// -----------------------------------------------------------------------------
+
+const VERSION_COLUMNS = 'id, content_id, version, event, status, changed_fields, created_by, created_at';
+
+function contentEvent(value: string): ContentVersion['event'] {
+  return CONTENT_EVENTS.find((event) => event === value) ?? 'edited';
+}
+
+/** The organization's recent history, grouped by content (oldest version first). */
+export async function listContentVersions(client: Client, organizationId: string, { limit = 2000 } = {}): Promise<Map<string, ContentVersion[]>> {
+  const { data, error } = await client
+    .from('content_item_versions')
+    .select(VERSION_COLUMNS)
+    .eq('organization_id', organizationId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  const byContent = new Map<string, ContentVersion[]>();
+  for (const row of data ?? []) {
+    const versions = byContent.get(row.content_id) ?? [];
+    versions.push({
+      id: row.id,
+      contentId: row.content_id,
+      version: row.version,
+      event: contentEvent(row.event),
+      status: row.status as ContentStatus,
+      changedFields: row.changed_fields,
+      createdBy: row.created_by,
+      createdAt: row.created_at,
+    });
+    byContent.set(row.content_id, versions);
+  }
+  for (const versions of byContent.values()) versions.sort((a, b) => a.version - b.version);
+  return byContent;
+}
+
+/** The saved text of some versions (by version id). */
+export async function loadVersionSnapshots(client: Client, organizationId: string, versionIds: string[]): Promise<Map<string, ContentSnapshot>> {
+  const snapshots = new Map<string, ContentSnapshot>();
+  if (versionIds.length === 0) return snapshots;
+  const { data, error } = await client.from('content_item_versions').select('id, snapshot').eq('organization_id', organizationId).in('id', versionIds);
+  if (error) throw error;
+  for (const row of data ?? []) {
+    const snapshot = isRecord(row.snapshot) ? row.snapshot : {};
+    snapshots.set(row.id, {
+      title: text(snapshot.title),
+      topic: textOrNull(snapshot.topic),
+      concept: textOrNull(snapshot.concept),
+      caption: textOrNull(snapshot.caption),
+      script: textOrNull(snapshot.script),
+      cta: textOrNull(snapshot.cta),
+    });
+  }
+  return snapshots;
+}
+
+/** Display names of teammates (profiles are visible to people who share an organization). */
+export async function loadPeopleNames(client: Client, userIds: string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(userIds)];
+  const names = new Map<string, string>();
+  if (ids.length === 0) return names;
+  const { data, error } = await client.from('profiles').select('id, name').in('id', ids);
+  if (error) throw error;
+  for (const row of data ?? []) if (row.name) names.set(row.id, row.name);
+  return names;
 }

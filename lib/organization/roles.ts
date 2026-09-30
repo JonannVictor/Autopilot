@@ -31,10 +31,17 @@ export function canManageSettings(role: OrgRole): boolean {
 }
 
 /**
- * Who may generate, edit, regenerate and delete content drafts. Drafts are
- * working state: every member works on them (RLS of migration 0007).
- * Approving, scheduling and publishing are not part of this phase.
+ * Who may generate, edit, regenerate, reschedule and delete content drafts.
+ * Drafts are working state: every member works on them (RLS of migration 0007).
  */
 export function canWorkOnContentDrafts(role: OrgRole): boolean {
   return role === 'owner' || role === 'admin' || role === 'member';
+}
+
+/**
+ * Who may approve content and reopen approved content for review. Mirrors the
+ * RLS of migration 0007 (members only work in draft/review).
+ */
+export function canApproveContent(role: OrgRole): boolean {
+  return role === 'owner' || role === 'admin';
 }
