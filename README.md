@@ -340,8 +340,9 @@ Brand Brain + estratégia ativa + frequência + histórico
 - **Server Actions** (`app/(app)/content/actions.ts`): editar e excluir rascunho. Sessão → organização →
   role → o rascunho precisa ser **desta** organização e estar em `draft` → validação (pilar da estratégia
   ativa, serviço ativo, textos do formato, limites) → escrita com o client do usuário.
-- **Roles:** gerar, editar, regenerar e excluir **rascunhos** é trabalho de qualquer membro (RLS 0007);
-  aprovar/agendar continua sendo de owner/admin e não faz parte desta etapa. Nada é publicado.
+- **Roles:** gerar, editar, regenerar, mudar a data e excluir **rascunhos** é trabalho de qualquer membro
+  (RLS 0007); aprovar e reabrir para revisão é de owner/admin (ver "Revisão, aprovação e calendário"). Nada é
+  publicado.
 - **UI `/content`:** gerador com a próxima janela e as contagens por formato, resumo do ciclo (pilar:
   realizado × meta; formatos), conteúdos agrupados por semana com formato, pilar, objetivo, serviço,
   status, avisos da validação, edição inline, regenerar e excluir. O dashboard mostra a frequência
@@ -357,6 +358,47 @@ Brand Brain + estratégia ativa + frequência + histórico
 - Ciclo de vida (trigger `private.enforce_content_lifecycle`, escritas de usuário): todo conteúdo novo
   nasce `draft`, inclusive de owner; usuário nunca publica (entrar em `published` ou gravar `published_at`
   é do backend/publicador, via service role). `UPDATE (published_at)` também foi revogado de `authenticated`.
+
+## Revisão, aprovação e calendário (Fase 6, etapa 3)
+
+Fluxo: **IA → rascunho → revisão → edição/regeneração → aprovação**. Nada é agendado nem publicado.
+
+- **Regras (`lib/content/review.ts`):** todo conteúdo nasce `draft`; qualquer membro vê, edita, regenera, muda a
+  data e exclui rascunhos; só owner/admin aprovam (`canApproveContent`). Para aprovar, o rascunho precisa
+  de título, textos do formato, pilar, objetivo e data (`approvalBlockers`). Conteúdo aprovado não é
+  editado, regenerado, movido nem excluído: um owner/admin o **reabre para revisão** (volta a `draft`, a
+  aprovação é limpa e a versão aprovada fica no histórico) e depois aprova de novo.
+- **`/content`:** abas Todos / Para revisar / Aprovados (`?status=review|approved`), cada conteúdo com
+  formato, data, pilar, objetivo, serviço, título, roteiro/legenda, CTA, avisos da validação e status;
+  editar, salvar, regenerar, excluir e **Aprovar** (diálogo de confirmação com o resumo e o que muda).
+  Aprovado mostra quem aprovou e quando, e "Reabrir para revisão" (também com confirmação). Cada conteúdo
+  tem o **histórico** (gerado, editado — com os campos —, regenerado, data alterada, aprovado, reaberto) e,
+  quando houve edição manual, o texto original da IA.
+- **Aprovação sem corrida:** o formulário leva o `updated_at` visto na página; se o rascunho mudou desde
+  então (edição, regeneração, nova data ou outra aprovação), a aprovação é recusada e pede nova revisão.
+- **`/calendar`:** mês / semana / dia (`?view=&date=`, semana de domingo a sábado), filtros de formato, pilar
+  e status (`lib/calendar/view.ts`), conteúdos sem data numa lista à parte. Rascunhos mudam de data
+  arrastando para outro dia (atualização otimista, desfeita se o servidor recusar) ou pelo formulário do
+  cartão (funciona sem JavaScript). A data é validada no servidor: dia real, de hoje até um ano à frente.
+  No celular a visão de mês vira uma agenda por dia. O calendário não aprova nem publica nada.
+- **Server Actions:** `approveContentAction` / `reopenContentAction` (`app/(app)/content/actions.ts`) e
+  `rescheduleContentAction` (`app/(app)/calendar/actions.ts`): sessão → organização → role → conteúdo
+  **desta** organização no status certo → validação → escrita só do status (aprovar/reabrir) ou da data.
+  Nenhum campo de status/aprovação/organização vem do formulário.
+
+### Histórico e conteúdo aprovado congelado (0016)
+- `content_item_versions`: uma linha por mudança relevante (`generated`, `created`, `edited`, `regenerated`,
+  `rescheduled`, `approved`, `reopened`), com quem fez, os campos alterados e um snapshot do conteúdo.
+  Escrita **só** pelo trigger `private.record_content_version` (security definer); `authenticated` tem apenas
+  `SELECT`, e a RLS mostra o histórico aos membros da organização.
+- Trigger `private.enforce_content_frozen`: em `approved`/`scheduled`/`published`, escritas de usuário não
+  mudam as colunas de conteúdo (nem pilar, data, serviço, estratégia, hash ou `generation_meta`); só o
+  status. Ações referenciais (serviço/estratégia apagados zerando o vínculo) passam.
+
+### Aprovado não é excluído (0017)
+- Trigger `private.prevent_approved_content_delete`: usuário não exclui conteúdo aprovado (erro controlado
+  `23514`, hint `content_approved_not_deletable`); reabrir para revisão primeiro. Apagar a organização
+  continua removendo tudo (cascata).
 
 ## Camada de IA (`lib/ai`)
 
@@ -403,7 +445,10 @@ Helpers `private.is_org_member()` / `private.has_org_role()` ficam num schema n�
 Organizações são criadas pela RPC `public.create_organization()`, que também cria a
 membership `owner`, o `brand_profile` e as `organization_settings`.
 
-Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0015 aplicadas.
+Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0017 aplicadas.
+
+Deploy: projeto Vercel `autopilot`, ligado ao GitHub (`master` → produção). As funções rodam em `gru1`
+(São Paulo, `vercel.json`), perto do banco: cada página faz várias consultas ao Supabase.
 
 ### Migrations
 Os arquivos seguem o formato do Supabase CLI, `<versão>_<nome>.sql` (regex `^([0-9]+)_(.*)\.sql$`).
@@ -476,6 +521,9 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   ciclo de 4 semanas), compensação, sugestões, bloqueio de informação comercial, repetição, validação da
   resposta (slots, formatos, palavras proibidas, serviços, limites), geração e regeneração com provider
   falso atrás do Router (structured output, Zod, grupos paralelos, falha parcial), erros, formulário e linhas.
+  Revisão e calendário (`content-review.test.ts`): roles, o que bloqueia a aprovação, exclusão de aprovado,
+  limites da data, histórico (IA × edição manual), formulários de aprovação e de data (campos forjados
+  ignorados) e o calendário (parâmetros da URL, intervalos de mês/semana/dia, navegação, filtros).
 - `npm run test:integration` — contra o Supabase real e o app rodando:
   - `tests/integration/supabase.test.ts`: anon, profile, primeira organização, limite, isolamento
     entre organizações, bypass por `organization_id`, múltiplas organizações e role, owner único e
@@ -503,6 +551,16 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
     outra organização, aprovado) e as Server Actions de `/content` (validação, salvar, excluir, member, id
     de outra organização). A geração e a regeneração reais só rodam com `TEST_CONTENT_GENERATION=1` e uma
     chave de IA no app.
+  - `tests/integration/content-review.test.ts`: 0016/0017 com o Supabase real: member e owner/admin editam
+    rascunhos, member não aprova, owner/admin aprovam (quem/quando pelo banco), aprovação recusada se o
+    rascunho mudou, aprovado congelado e não excluível (inclusive escrita direta do owner), reabrir,
+    excluir/regenerar/mudar data de rascunho com histórico, dados do calendário e filtros, isolamento,
+    histórico só por trigger, aprovador forjado e cascata ao apagar a organização.
+  - `tests/integration/review-app.test.ts`: `/content` e `/calendar` por HTTP: campos da revisão,
+    confirmação, aprovar/reabrir (owner), member recusado (inclusive com ação capturada da página do owner),
+    aprovação obsoleta, id de outra organização, campos forjados, aprovado não editado/excluído, calendário
+    por dia com formato e status, filtros, mudar data validada no servidor, member move rascunho, aprovado
+    ou rascunho de outra organização recusados.
   - `tests/integration/brand-analysis-app.test.ts`: "Preencher com IA" por HTTP: origem, sessão,
     member, URLs maliciosas, payload arbitrário, análise sem salvar, aprovação com dados editados,
     recarregar, sem duplicar serviços, `organization_id` adulterado e outra organização. A aprovação
@@ -521,5 +579,5 @@ quantas vezes quiser. As contas de teste **não podem ser donas de organizaçõe
 for owner de outra organização, os testes param sem apagar nada.
 
 ## Próximo passo
-Validar o cérebro de conteúdo com empresas reais (qualidade das peças, avisos da validação, distribuição).
-Depois: aprovação/revisão de conteúdo, calendário e, só então, Creative Engine e publicação.
+Revisão visual de `/settings`, `/content` e `/calendar` no navegador e validação do fluxo de conteúdo com
+empresas reais (qualidade das peças, avisos, distribuição). Só então: Creative Engine e publicação.
