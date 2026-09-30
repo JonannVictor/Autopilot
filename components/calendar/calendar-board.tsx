@@ -96,7 +96,7 @@ export function CalendarBoard({ view, focusDate, today, days, entries, undated, 
     byDay.set(entry.plannedDate, [...(byDay.get(entry.plannedDate) ?? []), entry]);
   }
 
-  const card = (entry: CalendarEntry, size: 'chip' | 'full') => (
+  const card = (entry: CalendarEntry, size: 'compact' | 'full') => (
     <EntryCard key={entry.id} entry={entry} size={size} movable={movable(entry)} today={today} maxDate={maxDate} />
   );
 
@@ -118,6 +118,9 @@ export function CalendarBoard({ view, focusDate, today, days, entries, undated, 
         </section>
       ) : (
         <div className={`calendar-grid ${view}`} role="grid" aria-label="Calendário">
+          {view === 'month' && !optimistic.some((entry) => entry.plannedDate && isSameMonth(entry.plannedDate, focusDate)) && (
+            <p className="calendar-month-empty">Nenhum conteúdo planejado neste mês.</p>
+          )}
           <div className="calendar-row calendar-weekdays" role="row">
             {WEEKDAYS_SHORT.map((name) => (
               <div key={name} role="columnheader" className="calendar-weekday">
@@ -135,14 +138,16 @@ export function CalendarBoard({ view, focusDate, today, days, entries, undated, 
                   day === today ? 'today' : '',
                   day < today ? 'past' : '',
                   over === day ? 'drop' : '',
+                  items.length > 0 ? 'has-items' : '',
                 ];
                 return (
                   <div key={day} role="gridcell" className={classes.filter(Boolean).join(' ')} data-date={day} {...dropTarget(day)}>
                     <Link className="calendar-date" href={dayHref[day] ?? '#'} aria-label={`Ver o dia ${formatPlannedDate(day)}`}>
-                      {view === 'week' && <span className="calendar-date-weekday">{WEEKDAYS_SHORT[weekday(day)]}</span>}
+                      {/* Shown in the week view, and in the month view on phones (agenda list). */}
+                      <span className="calendar-date-weekday">{WEEKDAYS_SHORT[weekday(day)]}</span>
                       {Number(day.slice(8, 10))}
                     </Link>
-                    <ul className="calendar-items">{items.map((entry) => <li key={entry.id}>{card(entry, view === 'week' ? 'full' : 'chip')}</li>)}</ul>
+                    <ul className="calendar-items">{items.map((entry) => <li key={entry.id}>{card(entry, view === 'week' ? 'full' : 'compact')}</li>)}</ul>
                   </div>
                 );
               })}
@@ -156,14 +161,14 @@ export function CalendarBoard({ view, focusDate, today, days, entries, undated, 
           <h2 id="calendar-undated-title" className="strategy-heading">
             <CalendarDays size={16} aria-hidden /> Sem data planejada ({withoutDate.length})
           </h2>
-          <ul className="calendar-items inline">{withoutDate.map((entry) => <li key={entry.id}>{card(entry, 'chip')}</li>)}</ul>
+          <ul className="calendar-items inline">{withoutDate.map((entry) => <li key={entry.id}>{card(entry, 'compact')}</li>)}</ul>
         </section>
       )}
     </div>
   );
 }
 
-function EntryCard({ entry, size, movable, today, maxDate }: { entry: CalendarEntry; size: 'chip' | 'full'; movable: boolean; today: string; maxDate: string }) {
+function EntryCard({ entry, size, movable, today, maxDate }: { entry: CalendarEntry; size: 'compact' | 'full'; movable: boolean; today: string; maxDate: string }) {
   const [state, dispatch, pending] = useActionState<FormState<'plannedDate'>, FormData>(rescheduleContentAction, initialFormState);
   const format = FORMAT_LABEL[entry.format] ?? entry.format;
 

@@ -17,6 +17,8 @@ import {
 import {
   addDays,
   approvalBlockers,
+  canDeleteContent,
+  isApprovedDeleteError,
   isApproved,
   isIsoDate,
   lastAIVersion,
@@ -93,6 +95,25 @@ describe('approvalBlockers', () => {
   it('knows which states carry an approval', () => {
     expect(['approved', 'scheduled', 'published'].every((status) => isApproved(status as ContentStatus))).toBe(true);
     expect(['draft', 'review', 'rejected'].some((status) => isApproved(status as ContentStatus))).toBe(false);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Deletion (0017)
+// -----------------------------------------------------------------------------
+
+describe('deleting content', () => {
+  it('drafts (and other working states) can be deleted, approved content never', () => {
+    for (const status of ['draft', 'review', 'rejected'] as const) expect(canDeleteContent(status)).toBe(true);
+    for (const status of ['approved', 'scheduled', 'published'] as const) expect(canDeleteContent(status)).toBe(false);
+  });
+
+  it('recognizes only the database error of a delete hitting approved content', () => {
+    expect(isApprovedDeleteError({ code: '23514', hint: 'content_approved_not_deletable', message: 'x' })).toBe(true);
+    expect(isApprovedDeleteError({ code: '23514', hint: null, message: 'Approved content cannot be edited' })).toBe(false);
+    expect(isApprovedDeleteError({ code: '42501', hint: 'content_approved_not_deletable' })).toBe(false);
+    expect(isApprovedDeleteError(null)).toBe(false);
+    expect(isApprovedDeleteError(new Error('boom'))).toBe(false);
   });
 });
 
