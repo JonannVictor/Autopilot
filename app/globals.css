@@ -178,3 +178,27 @@
   .btn.primary.lg,.btn-quiet,.btn-arrow{transition:none}
   .btn.lg:hover .btn-arrow,.btn.primary.lg:active,.btn-quiet:active{transform:none}
 }
+
+/* Brand Brain autofill: logo fallback + current vs suggested value */
+.logo-note{margin:-10px 0 16px}
+.logo-fallback{display:grid;place-items:center;align-content:center;gap:4px;background:#0f0f12;border-style:dashed;color:var(--muted);font-size:10.5px;text-align:center;line-height:1.2}
+.suggested-field.compare{grid-column:1/-1;min-width:0;margin:0 0 22px;padding:14px 16px 12px;border:1px solid var(--line);border-radius:12px;background:#0d0d10}
+.suggested-field.compare legend{float:left;width:100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0;margin:0 0 4px}
+.suggested-field.compare legend+*{clear:both}
+.compare-badge{font-size:11px;font-weight:600;color:#fde68a;border:1px solid #5b4a1a;background:#1c170a;border-radius:999px;padding:1px 8px}
+.compare-hint{margin:2px 0 10px}
+.field-hint{margin:-2px 0 6px}
+.value-choice{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:6px 0 14px}
+.value-option{display:grid;align-content:start;gap:8px;text-align:left;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#111114;color:var(--text);transition:border-color .15s,background .15s}
+.value-option:hover{border-color:#3f3f46;background:#141418}
+.value-option:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+.value-option.selected{border-color:var(--accent);background:#17131f;box-shadow:inset 0 0 0 1px var(--accent)}
+.value-option-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.value-option-title{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.value-option.selected .value-option-title{color:#ddd6fe}
+.value-option-state{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:#fff;background:var(--accent);border-radius:999px;padding:2px 8px}
+.value-option-state.idle{color:var(--muted);background:transparent;border:1px solid var(--line)}
+.value-option:hover .value-option-state.idle{color:#fff;border-color:#52525b}
+.value-option-text{font-size:14px;line-height:1.5;color:#e4e4e7;overflow-wrap:anywhere;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.value-option .source-note{margin:0;font-size:12px}
+.suggested-field.compare .field label{font-weight:500;color:#d4d4d8;font-size:13px}

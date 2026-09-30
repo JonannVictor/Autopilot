@@ -22,7 +22,7 @@ Valores com trecho que não existe no material serão rebaixados ou descartados 
 
 Campos:
 - company.name: nome da empresa como aparece no material.
-- company.segment: ramo de atuação, em poucas palavras (pode ser "inferred").
+- company.segment: o ramo de atuação (categoria de mercado) da empresa, em 2 a 5 palavras, como um cadastro de empresas o classificaria — ex.: "Agência de marketing digital", "Clínica de estética", "Escritório de contabilidade", "Restaurante japonês". Não é a descrição nem a lista de serviços: não liste serviços, não copie slogan, não escreva frase, não use vírgulas nem verbos. Serviços vão em services; o que a empresa faz vai em company.description. Normalmente "inferred"; use "website" só se o site nomear o ramo com essas palavras.
 - company.city: cidade (e UF, se houver) somente se estiver escrita no material; senão null.
 - company.description: 1 a 3 frases sobre o que a empresa faz e para quem, baseadas no material (máx. 1000 caracteres).
 - brand.toneOfVoice: como a marca se comunica, descrito a partir do estilo dos textos do site (máx. ${BRAND_LIMITS.toneOfVoice} caracteres). Normalmente "inferred".

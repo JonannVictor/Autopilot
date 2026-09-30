@@ -13,7 +13,7 @@ import { ExtractionError } from '@/lib/brand/extraction/model';
 import { buildExtractionUserMessage } from '@/lib/brand/extraction/prompt';
 import type { ModelOutput } from '@/lib/brand/extraction/schema';
 import { extractBrandSuggestion } from '@/lib/brand/extraction/service';
-import { INFERRED_MAX_CONFIDENCE, validateExtraction, type ExistingBrand } from '@/lib/brand/extraction/validate';
+import { INFERRED_MAX_CONFIDENCE, isSegmentLike, validateExtraction, type ExistingBrand } from '@/lib/brand/extraction/validate';
 import { EMPTY_BRAND_PROFILE } from '@/lib/brand/repository';
 import { parseSuggestedServicesForm } from '@/lib/brand/validation';
 import { researchCompany, ResearchError, type CompanyResearch } from '@/lib/research/company-research';
@@ -357,6 +357,50 @@ describe('validateExtraction', () => {
     const suggestion = validateExtraction(modelOutput(), await research({ instagram: 'bemviver' }), EXISTING);
     expect(suggestion.sources.instagram).toEqual({ handle: 'bemviver', accessed: false });
     expect(suggestion.warnings.join(' ')).toContain('Não conseguimos acessar o conteúdo do Instagram @bemviver');
+  });
+
+  it('tells a segment apart from a description or a list of services', () => {
+    for (const segment of ['Agência de marketing digital', 'Clínica de estética', 'Restaurante japonês', 'Estética', 'Roupas para bebês']) {
+      expect(isSegmentLike(segment)).toBe(true);
+    }
+    for (const notSegment of [
+      'Tecnologia e soluções digitais para negócios que querem evoluir',
+      'Criação de sites, sistemas e automações',
+      'Marketing; design; tecnologia',
+      'Desenvolvemos sites profissionais',
+      'Soluções para empresas',
+      'Agência digital.',
+      'a'.repeat(61),
+    ]) {
+      expect(isSegmentLike(notSegment)).toBe(false);
+    }
+    const services = ['Criação de sites', 'Gestão de tráfego'];
+    expect(isSegmentLike('Criação de sites', services)).toBe(false);
+    expect(isSegmentLike('Criação de sites e gestão de tráfego', services)).toBe(false);
+    expect(isSegmentLike('Agência de marketing digital', services)).toBe(true);
+  });
+
+  it('drops a segment that describes services and keeps the saved one', async () => {
+    const services = f('Limpeza de pele profunda e drenagem linfática', 'inferred', null, 0.9);
+    const withoutSaved = validateExtraction(
+      modelOutput({ company: { ...modelOutput().company, segment: services } }),
+      await research(),
+      EXISTING,
+    );
+    expect(withoutSaved.company.segment.value).toBeNull();
+    expect(withoutSaved.warnings.join(' ')).toContain('informe o segmento em poucas palavras');
+
+    const withSaved = validateExtraction(
+      modelOutput({ company: { ...modelOutput().company, segment: services } }),
+      await research(),
+      { ...EXISTING, organization: { ...EXISTING.organization, segment: 'Estética' } },
+    );
+    expect(withSaved.company.segment).toMatchObject({ value: 'Estética', source: 'existing' });
+    expect(withSaved.company.segment.previous).toBeUndefined();
+    expect(withSaved.warnings.join(' ')).toContain('mantivemos o segmento já cadastrado');
+
+    // A proper segment is untouched.
+    expect(validateExtraction(modelOutput(), await research(), EXISTING).company.segment.value).toBe('Estética');
   });
 
   it('rejects an invalid structure from the AI', async () => {

@@ -5,7 +5,7 @@ import { useActionState, useEffect, useRef, useState } from 'react';
 import { approveBrandSuggestion } from '@/app/(app)/brand/actions';
 import { Field, FormAlert } from '@/components/auth/form-parts';
 import { initialFormState } from '@/lib/auth/form-state';
-import type { BrandSuggestion, Suggested, SuggestedItem, SuggestedText } from '@/lib/brand/extraction/schema';
+import type { BrandSuggestion, Suggested, SuggestedItem, SuggestedText, SuggestionSource } from '@/lib/brand/extraction/schema';
 import { BRAND_LIMITS } from '@/lib/brand/limits';
 import { OBJECTIVE_SUGGESTIONS } from '@/lib/brand/types';
 import { LogoField } from './brand-brain-form';
@@ -26,7 +26,7 @@ function quote(evidence: string): string {
 }
 
 /** Where a value came from. Inferred values are never shown as facts. */
-function SourceNote({ suggested, required, onRestore }: { suggested: Suggested<string | null>; required?: boolean; onRestore?: () => void }) {
+function SourceNote({ suggested, required }: { suggested: Suggested<string | null>; required?: boolean }) {
   if (!suggested.value) {
     return (
       <p className="source-note missing">
@@ -50,15 +50,6 @@ function SourceNote({ suggested, required, onRestore }: { suggested: Suggested<s
         </>
       )}
       {low && suggested.source !== 'existing' && <strong className="low"> Confiança baixa — confirme.</strong>}
-      {suggested.previous && onRestore && (
-        <span className="previous">
-          {' '}
-          Valor atual: <q>{quote(suggested.previous)}</q>{' '}
-          <button type="button" className="link-button" onClick={onRestore}>
-            Manter valor atual
-          </button>
-        </span>
-      )}
     </p>
   );
 }
@@ -83,7 +74,75 @@ function ListNote({ items }: { items: SuggestedItem[] }) {
   );
 }
 
-/** A text field prefilled with a suggestion; "Manter valor atual" puts the saved value back. */
+const SOURCE_LABEL: Record<SuggestionSource, string> = {
+  website: 'Encontrado no site',
+  user: 'Informado por você',
+  inferred: 'Sugerido pela IA',
+  existing: 'Já cadastrado',
+};
+
+type Choice = 'suggestion' | 'current';
+
+/** Side-by-side choice between the saved value and the suggestion; the field below holds the chosen one. */
+function ValueChoice({
+  label,
+  suggested,
+  choice,
+  onChoose,
+}: {
+  label: string;
+  suggested: SuggestedText & { value: string; previous: string };
+  choice: Choice;
+  onChoose: (choice: Choice) => void;
+}) {
+  const options: { id: Choice; title: string; tag: React.ReactNode; text: string }[] = [
+    { id: 'current', title: 'Valor atual', tag: <span className="source-note existing">Salvo no Brand Brain</span>, text: suggested.previous },
+    {
+      id: 'suggestion',
+      title: 'Sugestão encontrada',
+      tag: (
+        <span className={`source-note ${suggested.source}`}>
+          {suggested.source === 'inferred' && <Sparkles size={12} aria-hidden />} {SOURCE_LABEL[suggested.source]}
+        </span>
+      ),
+      text: suggested.value,
+    },
+  ];
+  return (
+    <div className="value-choice" role="group" aria-label={`${label}: escolha o valor`}>
+      {options.map((option) => {
+        const selected = choice === option.id;
+        return (
+          <button
+            key={option.id}
+            type="button"
+            className={`value-option${selected ? ' selected' : ''}`}
+            aria-pressed={selected}
+            onClick={() => onChoose(option.id)}
+          >
+            <span className="value-option-head">
+              <span className="value-option-title">{option.title}</span>
+              {selected ? (
+                <span className="value-option-state">
+                  <Check size={13} aria-hidden /> Em uso
+                </span>
+              ) : (
+                <span className="value-option-state idle">Usar este</span>
+              )}
+            </span>
+            <span className="value-option-text">{option.text}</span>
+            {option.tag}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * A text field prefilled with a suggestion. When it would replace a saved value,
+ * both are shown side by side and the user picks which one goes into the field.
+ */
 function SuggestedField({
   name,
   label,
@@ -93,6 +152,7 @@ function SuggestedField({
   required,
   error,
   placeholder,
+  hint,
 }: {
   name: string;
   label: string;
@@ -102,25 +162,50 @@ function SuggestedField({
   required?: boolean;
   error?: string;
   placeholder?: string;
+  hint?: string;
 }) {
-  const [restored, setRestored] = useState(false);
-  const value = restored ? (suggested.previous ?? '') : (suggested.value ?? '');
+  const [choice, setChoice] = useState<Choice>('suggestion');
+  const value = choice === 'current' ? (suggested.previous ?? '') : (suggested.value ?? '');
+  const field = (fieldLabel: string) => (
+    <Field
+      key={choice}
+      name={name}
+      idPrefix={ID}
+      label={fieldLabel}
+      multiline={multiline}
+      required={required}
+      maxLength={max}
+      placeholder={placeholder}
+      defaultValue={value}
+      error={error}
+    />
+  );
+
+  if (suggested.value && suggested.previous) {
+    const compared = { ...suggested, value: suggested.value, previous: suggested.previous };
+    return (
+      <fieldset className="suggested-field compare">
+        <legend className="field-label">
+          {label}
+          <span className="compare-badge">Difere do valor atual</span>
+        </legend>
+        {hint && <p className="hint compare-hint">{hint}</p>}
+        <ValueChoice label={label} suggested={compared} choice={choice} onChoose={setChoice} />
+        {field('Valor que será salvo (pode editar)')}
+        {choice === 'suggestion' ? (
+          <SourceNote suggested={suggested} required={required} />
+        ) : (
+          <p className="source-note existing">Valor atual mantido.</p>
+        )}
+      </fieldset>
+    );
+  }
+
   return (
     <div className="suggested-field">
-      <Field
-        key={String(restored)}
-        name={name}
-        idPrefix={ID}
-        label={label}
-        multiline={multiline}
-        required={required}
-        maxLength={max}
-        placeholder={placeholder}
-        defaultValue={value}
-        error={error}
-      />
-      {!restored && <SourceNote suggested={suggested} required={required} onRestore={() => setRestored(true)} />}
-      {restored && <p className="source-note existing">Valor atual mantido.</p>}
+      {field(label)}
+      {hint && <p className="hint field-hint">{hint}</p>}
+      <SourceNote suggested={suggested} required={required} />
     </div>
   );
 }
@@ -210,7 +295,16 @@ export function SuggestionReview({
         <h2>Empresa</h2>
         <div className="form-grid">
           <SuggestedField name="name" label="Nome da empresa" suggested={company.name} max={120} required error={errors.name} />
-          <SuggestedField name="segment" label="Segmento" suggested={company.segment} max={120} required error={errors.segment} />
+          <SuggestedField
+            name="segment"
+            label="Segmento"
+            suggested={company.segment}
+            max={120}
+            required
+            placeholder="Ex.: Agência de marketing digital"
+            hint="O ramo da empresa em poucas palavras. Os serviços ficam na seção Serviços."
+            error={errors.segment}
+          />
           <SuggestedField name="city" label="Cidade" suggested={company.city} max={120} required error={errors.city} />
         </div>
         <SuggestedField
@@ -407,7 +501,7 @@ export function SuggestionReview({
         )}
         <LogoField idPrefix={ID} initial={visualIdentity.logoUrl.value ?? ''} error={errors.logo_url} />
         {visualIdentity.logoUrl.source === 'website' && visualIdentity.logoUrl.value ? (
-          <p className="source-note website">Imagem encontrada no site como possível logo. Confira a prévia.</p>
+          <p className="source-note website">Imagem encontrada no site como possível logo. Confira se é o logo da marca.</p>
         ) : (
           <SourceNote suggested={visualIdentity.logoUrl} />
         )}

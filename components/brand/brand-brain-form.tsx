@@ -1,5 +1,6 @@
 'use client';
 
+import { ImageOff } from 'lucide-react';
 import { useActionState, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { saveBrandBrain } from '@/app/(app)/brand/actions';
 import { Field, FormAlert } from '@/components/auth/form-parts';
@@ -252,26 +253,63 @@ function BrandBrainFields({
 export function LogoField({ initial, error, idPrefix }: { initial: string; error?: string; idPrefix?: string }) {
   const [url, setUrl] = useState(initial);
   const preview = isHttpsUrl(url.trim()) ? url.trim() : null;
+  // Many sites forbid showing their images elsewhere (CORP, hotlink protection),
+  // or the URL is not an image at all: the preview then falls back to a notice.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = preview !== null && failedUrl === preview;
+  const imageRef = useRef<HTMLImageElement>(null);
+
+  // An image that failed before hydration never fires onError for React.
+  useEffect(() => {
+    const image = imageRef.current;
+    if (preview && image?.complete && image.naturalWidth === 0) setFailedUrl(preview);
+  }, [preview]);
 
   return (
     <div className="logo-field">
-      <Field
-        name="logo_url"
-        idPrefix={idPrefix}
-        label="URL do logo"
-        type="url"
-        inputMode="url"
-        maxLength={BRAND_LIMITS.logoUrl}
-        placeholder="https://…"
-        value={url}
-        onChange={(event) => setUrl(event.target.value)}
-        error={error}
-      />
-      {preview && (
-        // External, user-provided URL: a plain <img> avoids whitelisting hosts for next/image.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img className="logo-preview" src={preview} alt="Prévia do logo" referrerPolicy="no-referrer" />
-      )}
+      <div>
+        <Field
+          name="logo_url"
+          idPrefix={idPrefix}
+          label="URL do logo"
+          type="url"
+          inputMode="url"
+          maxLength={BRAND_LIMITS.logoUrl}
+          placeholder="https://…"
+          value={url}
+          onChange={(event) => setUrl(event.target.value)}
+          error={error}
+        />
+        {failed && (
+          <p className="hint logo-note">
+            Não foi possível mostrar a prévia: o site pode bloquear a exibição da imagem fora dele. A URL ainda pode
+            ser salva —{' '}
+            <a className="link" href={preview} target="_blank" rel="noopener noreferrer">
+              abra o link
+            </a>{' '}
+            para conferir se é o logo.
+          </p>
+        )}
+      </div>
+      {preview &&
+        (failed ? (
+          <div className="logo-preview logo-fallback" role="img" aria-label="Prévia do logo indisponível">
+            <ImageOff size={20} aria-hidden />
+            <span>Sem prévia</span>
+          </div>
+        ) : (
+          // External, user-provided URL: a plain <img> avoids whitelisting hosts for next/image.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            ref={imageRef}
+            key={preview}
+            className="logo-preview"
+            src={preview}
+            alt="Prévia do logo"
+            referrerPolicy="no-referrer"
+            onError={() => setFailedUrl(preview)}
+          />
+        ))}
     </div>
   );
 }

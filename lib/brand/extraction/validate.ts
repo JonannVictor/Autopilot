@@ -6,7 +6,8 @@
 //     "inferred" with low confidence;
 //  3. fact-type data that cannot be inferred (city, name, services, prices,
 //     differentials, forbidden words) is dropped unless verified;
-//  4. inferred values are capped below full confidence;
+//  4. inferred values are capped below full confidence, and a "segment" that
+//     reads like a description or a list of services is dropped;
 //  5. everything is cut to the Brand Brain limits, and merged with what is
 //     already saved (nothing saved is lost silently).
 // Pure: unit-tested without a model.
@@ -102,6 +103,31 @@ function text(
   const checked = verify(claim, corpora);
   if (factOnly && !checked.verified) return EMPTY;
   return { value, source: checked.source, confidence: checked.confidence, evidence: checked.evidence };
+}
+
+const SEGMENT_MAX_WORDS = 6;
+const SEGMENT_MAX_LENGTH = 60;
+const SENTENCE_START =
+  /^(oferecemos|oferece|criamos|cria|desenvolvemos|desenvolve|fazemos|faz|ajudamos|ajuda|atuamos|atua|somos|trabalhamos|atendemos|transformamos|levamos|entregamos|solu[cç][oõ]es\s+(para|em)\b)/i;
+
+/**
+ * A segment is a short market category ("Agência de marketing digital"), not a
+ * description, a slogan or a list of services. The model sometimes mixes them
+ * up; those values are dropped so the review asks the user instead.
+ */
+export function isSegmentLike(value: string, serviceNames: string[] = []): boolean {
+  const segment = value.trim();
+  if (!segment || segment.length > SEGMENT_MAX_LENGTH) return false;
+  if (segment.split(/\s+/).length > SEGMENT_MAX_WORDS) return false;
+  // Lists, slogans and sentences.
+  if (/[,;:|•/]|\s[–—-]\s|[.!?]$/.test(segment)) return false;
+  if (SENTENCE_START.test(segment) || /\sque\s/i.test(segment)) return false;
+  // Service names are services, not the segment.
+  const normalized = normalizeForMatch(segment);
+  const services = serviceNames.map(normalizeForMatch).filter((name) => name.length >= 3);
+  if (services.includes(normalized)) return false;
+  if (services.filter((name) => ` ${normalized} `.includes(` ${name} `)).length >= 2) return false;
+  return true;
 }
 
 /** Existing saved value wins when the suggestion is empty; otherwise it is kept as `previous`. */
@@ -253,6 +279,16 @@ export function validateExtraction(raw: unknown, research: CompanyResearch, exis
       `Não conseguimos acessar o conteúdo do Instagram @${research.instagram.handle}; ele foi registrado apenas como informação fornecida por você.`,
     );
   }
+  const serviceNames = [...output.services.map((service) => service.name), ...existing.services.map((service) => service.name)];
+  let segment = text(output.company.segment, ORGANIZATION_LIMITS.segment, corpora);
+  if (segment.value && !isSegmentLike(segment.value, serviceNames)) {
+    segment = EMPTY;
+    warnings.push(
+      organization.segment?.trim()
+        ? 'A sugestão de segmento descrevia serviços, não o ramo da empresa; mantivemos o segmento já cadastrado.'
+        : 'A sugestão de segmento descrevia serviços, não o ramo da empresa; informe o segmento em poucas palavras (ex.: Agência de marketing digital).',
+    );
+  }
   if (research.website.failures.length > 0) {
     warnings.push('Algumas páginas do site não puderam ser lidas; a análise usou apenas o que foi acessado.');
   }
@@ -260,7 +296,7 @@ export function validateExtraction(raw: unknown, research: CompanyResearch, exis
   return {
     company: {
       name: withExisting(text(output.company.name, ORGANIZATION_LIMITS.name, corpora, { factOnly: true }), organization.name),
-      segment: withExisting(text(output.company.segment, ORGANIZATION_LIMITS.segment, corpora), organization.segment),
+      segment: withExisting(segment, organization.segment),
       city: withExisting(text(output.company.city, ORGANIZATION_LIMITS.city, corpora, { factOnly: true }), organization.city),
       description: withExisting(
         text(output.company.description, ORGANIZATION_LIMITS.description, corpora),
