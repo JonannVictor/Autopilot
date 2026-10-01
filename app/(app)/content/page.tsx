@@ -1,7 +1,11 @@
+import { CalendarDays, CheckCircle2, Layers, ListChecks } from 'lucide-react';
 import Link from 'next/link';
 import { ContentCard } from '@/components/content/content-card';
 import { ContentGenerator, type ContentGeneratorProps } from '@/components/content/content-generator';
 import { formatDay } from '@/components/strategy/strategy-view';
+import { EmptyState } from '@/components/ui/empty-state';
+import { PageHeader } from '@/components/ui/page-header';
+import { FORMAT_ICONS, PillarExecution } from '@/components/ui/visuals';
 import { listServices } from '@/lib/brand/repository';
 import type { Service } from '@/lib/brand/types';
 import { CONTENT_FORMAT_LABELS, CONTENT_FORMATS, FORMAT_FREQUENCY_KEY } from '@/lib/content/constants';
@@ -10,13 +14,16 @@ import { CONTENT_ERROR_MESSAGES } from '@/lib/content/errors';
 import { loadContentInputs, type LoadedContentInputs } from '@/lib/content/inputs';
 import { listContentItems, listContentVersions, loadPeopleNames, loadVersionSnapshots } from '@/lib/content/repository';
 import { isApproved, lastAIVersion, manualEditsSinceAI, type ContentSnapshot, type ContentVersion } from '@/lib/content/review';
-import type { ContentItem } from '@/lib/content/types';
+import type { ContentHistoryEntry, ContentItem } from '@/lib/content/types';
 import { requireCurrentOrganization } from '@/lib/organization/current';
 import { canApproveContent, canWorkOnContentDrafts } from '@/lib/organization/roles';
+import { STRATEGY_PERIOD_DAYS } from '@/lib/strategy/constants';
 import { strategyReadiness } from '@/lib/strategy/readiness';
 import type { ContentStrategy } from '@/lib/strategy/types';
-import type { PostingFrequency } from '@/lib/settings/frequency';
+import { weeklyTotal, type PostingFrequency } from '@/lib/settings/frequency';
 import { createClient } from '@/lib/supabase/server';
+
+const CYCLE_WEEKS = STRATEGY_PERIOD_DAYS / 7;
 
 type Batch = { key: string; start: string | null; end: string | null; items: ContentItem[] };
 
@@ -122,92 +129,103 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
     <main className="main">
       <Header />
 
-      <div className="brand-page content-page">
+      <div className="page-stack content-page">
+        {strategy && inputs.ok && (
+          <CycleSummary strategy={strategy} frequency={inputs.context.settings.postingFrequency} cycle={cycleItems(inputs.history, strategy.id)} />
+        )}
+
         {canWork && <ContentGenerator blocked={blocked} next={next} />}
 
-        {strategy && inputs.ok && <CycleSummary strategy={strategy} frequency={inputs.context.settings.postingFrequency} cycle={cycleItems(inputs.history, strategy.id)} />}
-
-        {items.length > 0 && (
-          <section className="card review-bar" aria-label="Revisão">
-            <nav className="review-tabs" aria-label="Filtrar por status">
-              {REVIEW_TABS.map(({ key, label }) => (
-                <Link
-                  key={key}
-                  href={key === 'all' ? '/content' : `/content?status=${key}`}
-                  className={`review-tab${key === tab ? ' active' : ''}`}
-                  aria-current={key === tab ? 'page' : undefined}
-                >
-                  {label} <span className="review-count">{counts[key]}</span>
-                </Link>
-              ))}
-            </nav>
-            <p className="hint">
+        {items.length === 0 ? (
+          <section className="card">
+            <EmptyState
+              as="h2"
+              icon={Layers}
+              title="Nenhum conteúdo ainda"
+              action={
+                !strategy && (
+                  <Link className="btn" href="/strategy">
+                    Ir para Estratégia
+                  </Link>
+                )
+              }
+            >
+              {strategy
+                ? 'Gere a primeira semana de conteúdos a partir da estratégia ativa.'
+                : 'Os conteúdos seguem a estratégia ativa. Ative uma estratégia para começar.'}
+            </EmptyState>
+          </section>
+        ) : (
+          <section className="content-queue" aria-label="Conteúdos">
+            <div className="queue-toolbar">
+              <nav className="segmented" aria-label="Filtrar por status">
+                {REVIEW_TABS.map(({ key, label }) => (
+                  <Link
+                    key={key}
+                    href={key === 'all' ? '/content' : `/content?status=${key}`}
+                    className={`segmented-item${key === tab ? ' active' : ''}`}
+                    aria-current={key === tab ? 'page' : undefined}
+                  >
+                    {label} <span className="count">{counts[key]}</span>
+                  </Link>
+                ))}
+              </nav>
+              <Link className="btn small ghost" href="/calendar">
+                <CalendarDays size={14} aria-hidden /> Ver no calendário
+              </Link>
+            </div>
+            <p className="hint queue-hint">
               {counts.review === 0
                 ? 'Nenhum rascunho aguardando revisão.'
                 : canApprove
                   ? `${counts.review} ${counts.review === 1 ? 'rascunho aguarda' : 'rascunhos aguardam'} revisão e aprovação.`
                   : `${counts.review} ${counts.review === 1 ? 'rascunho aguarda' : 'rascunhos aguardam'} revisão. A aprovação é feita por proprietários e administradores.`}{' '}
-              Nada é publicado automaticamente.{' '}
-              <Link className="link" href="/calendar">
-                Ver no calendário
-              </Link>
+              Nada é publicado automaticamente.
             </p>
-          </section>
-        )}
 
-        {items.length > 0 && shown.length === 0 && (
-          <section className="card">
-            <div className="empty">{tab === 'approved' ? 'Nenhum conteúdo aprovado ainda.' : 'Nenhum rascunho para revisar.'}</div>
-          </section>
-        )}
-
-        {items.length === 0 ? (
-          <section className="card">
-            <div className="empty">
-              <h2 className="strategy-section-title">Nenhum conteúdo ainda</h2>
-              <p>
-                {strategy
-                  ? 'Gere a primeira semana de conteúdos a partir da estratégia ativa.'
-                  : 'Os conteúdos seguem a estratégia ativa. Ative uma estratégia para começar.'}
-              </p>
-              {!strategy && (
-                <Link className="link" href="/strategy">
-                  Ir para Estratégia
-                </Link>
-              )}
-            </div>
-          </section>
-        ) : (
-          groupByBatch(shown).map((batch) => (
-            <section key={batch.key} className="content-batch" aria-label={batchLabel(batch)}>
-              <h2 className="strategy-heading">{batchLabel(batch)}</h2>
-              <div className="content-list">
-                {batch.items.map((item) => {
-                  const editable = canWork && item.status === 'draft';
-                  const pillars = [...new Set([...strategyPillars, ...(item.pillar ? [item.pillar] : [])])];
-                  const cardServices = [...activeServices];
-                  if (item.serviceId && !cardServices.some((service) => service.id === item.serviceId)) {
-                    cardServices.push({ id: item.serviceId, name: `${serviceNames.get(item.serviceId) ?? 'Serviço'} (inativo)` });
-                  }
-                  return (
-                    <ContentCard
-                      key={item.id}
-                      item={item}
-                      serviceName={item.serviceId ? (serviceNames.get(item.serviceId) ?? null) : null}
-                      editable={editable}
-                      regenerable={editable && Boolean(strategy) && item.strategyId === strategy?.id && strategyPillars.includes(item.pillar ?? '')}
-                      pillars={pillars}
-                      services={cardServices}
-                      canApprove={canApprove}
-                      versions={versions.get(item.id) ?? []}
-                      people={people}
-                      aiSnapshot={aiSnapshots.get(lastAIVersion(versions.get(item.id) ?? [])?.id ?? '') ?? null}
-                    />
-                  );
-                })}
+            {shown.length === 0 ? (
+              <div className="card">
+                <EmptyState
+                  icon={tab === 'approved' ? CheckCircle2 : ListChecks}
+                  title={tab === 'approved' ? 'Nenhum conteúdo aprovado ainda.' : 'Nenhum rascunho para revisar.'}
+                />
               </div>
-            </section>
-          ))
+            ) : (
+              groupByBatch(shown).map((batch) => (
+                <section key={batch.key} className="content-batch" aria-label={batchLabel(batch)}>
+                  <h2 className="batch-title">
+                    {batchLabel(batch)} <span className="count">{batch.items.length}</span>
+                  </h2>
+                  <div className="content-list">
+                    {batch.items.map((item) => {
+                      const editable = canWork && item.status === 'draft';
+                      const pillars = [...new Set([...strategyPillars, ...(item.pillar ? [item.pillar] : [])])];
+                      const cardServices = [...activeServices];
+                      if (item.serviceId && !cardServices.some((service) => service.id === item.serviceId)) {
+                        cardServices.push({ id: item.serviceId, name: `${serviceNames.get(item.serviceId) ?? 'Serviço'} (inativo)` });
+                      }
+                      return (
+                        <ContentCard
+                          key={item.id}
+                          item={item}
+                          serviceName={item.serviceId ? (serviceNames.get(item.serviceId) ?? null) : null}
+                          pillarIndex={item.pillar ? strategyPillars.indexOf(item.pillar) : -1}
+                          editable={editable}
+                          regenerable={editable && Boolean(strategy) && item.strategyId === strategy?.id && strategyPillars.includes(item.pillar ?? '')}
+                          pillars={pillars}
+                          services={cardServices}
+                          canApprove={canApprove}
+                          versions={versions.get(item.id) ?? []}
+                          people={people}
+                          aiSnapshot={aiSnapshots.get(lastAIVersion(versions.get(item.id) ?? [])?.id ?? '') ?? null}
+                        />
+                      );
+                    })}
+                  </div>
+                </section>
+              ))
+            )}
+          </section>
         )}
       </div>
     </main>
@@ -216,13 +234,11 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
 
 function Header() {
   return (
-    <div className="top">
-      <div>
-        <div className="eyebrow">CONTENT ENGINE</div>
-        <h1 className="title">Conteúdos</h1>
-        <div className="sub">Revise, edite e aprove o plano de conteúdo da estratégia ativa. Nada é publicado automaticamente.</div>
-      </div>
-    </div>
+    <PageHeader
+      eyebrow="Content Engine"
+      title="Conteúdos"
+      description="Produza, revise e aprove o plano de conteúdo da estratégia ativa. Nada é publicado automaticamente."
+    />
   );
 }
 
@@ -231,55 +247,62 @@ function batchLabel(batch: Batch): string {
   return batch.start === batch.end ? formatDay(batch.start) : `${formatDay(batch.start)} a ${formatDay(batch.end)}`;
 }
 
-/** How the cycle so far follows the strategy: pillar share vs. target, pieces per format. */
-function CycleSummary({
-  strategy,
-  frequency,
-  cycle,
-}: {
-  strategy: ContentStrategy;
-  frequency: PostingFrequency;
-  cycle: { pillar: string | null; format: string }[];
-}) {
+/** The cycle of the active strategy: how much is planned and approved, per format and per pillar. */
+function CycleSummary({ strategy, frequency, cycle }: { strategy: ContentStrategy; frequency: PostingFrequency; cycle: ContentHistoryEntry[] }) {
   const total = cycle.length;
+  const perCycle = weeklyTotal(frequency) * CYCLE_WEEKS;
+  const approved = cycle.filter((item) => isApproved(item.status)).length;
+  const percent = perCycle > 0 ? Math.min(100, Math.round((total / perCycle) * 100)) : 0;
   return (
     <section className="card" aria-labelledby="cycle-title">
-      <div className="eyebrow">CICLO DA ESTRATÉGIA ATIVA</div>
-      <h2 id="cycle-title" className="strategy-section-title">
-        Versão {strategy.version}
-        {strategy.periodStart && strategy.periodEnd && ` · ${formatDay(strategy.periodStart)} a ${formatDay(strategy.periodEnd)}`}
-      </h2>
-      <p className="hint">
-        {total === 0
-          ? 'Nenhum conteúdo planejado neste ciclo ainda.'
-          : `${total} conteúdos planejados neste ciclo. A distribuição por pilar acompanha os percentuais da estratégia.`}
-      </p>
-      <ol className="pillar-list compact">
-        {strategy.pillars.map((pillar) => {
-          const done = cycle.filter((item) => item.pillar === pillar.name).length;
-          const share = total > 0 ? Math.round((done / total) * 100) : 0;
-          return (
-            <li key={pillar.name} className="pillar">
-              <div className="pillar-head">
-                <strong>{pillar.name}</strong>
-                <span className="pillar-share">
-                  {done} · {share}% <span className="hint">(meta {pillar.percentage}%)</span>
-                </span>
-              </div>
-              <div className="progress" aria-hidden>
-                <span style={{ width: `${share}%` }} />
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-      <div className="content-tags">
-        {CONTENT_FORMATS.map((format) => (
-          <span className="pill" key={format}>
-            {CONTENT_FORMAT_LABELS[format]}: {cycle.filter((item) => item.format === format).length} no ciclo ·{' '}
-            {frequency[FORMAT_FREQUENCY_KEY[format]]}/semana configurado
-          </span>
-        ))}
+      <div className="card-header">
+        <div>
+          <div className="eyebrow">CICLO DA ESTRATÉGIA ATIVA</div>
+          <h2 id="cycle-title" className="strategy-section-title">
+            Versão {strategy.version}
+            {strategy.periodStart && strategy.periodEnd && ` · ${formatDay(strategy.periodStart)} a ${formatDay(strategy.periodEnd)}`}
+          </h2>
+        </div>
+      </div>
+      <div className="cycle-overview">
+        <div className="cycle-total">
+          <div className="cycle-total-value">
+            {total}
+            <span className="stat-of"> de {perCycle}</span>
+          </div>
+          <div className="hint">{total === 0 ? 'Nenhum conteúdo planejado neste ciclo ainda.' : 'conteúdos planejados neste ciclo'}</div>
+          <div className="progress" aria-hidden>
+            <span style={{ width: `${percent}%` }} />
+          </div>
+          <div className="cycle-breakdown">
+            <span>
+              <strong>{approved}</strong> aprovados
+            </span>
+            <span>
+              <strong>{total - approved}</strong> em produção
+            </span>
+          </div>
+          <ul className="format-tally">
+            {CONTENT_FORMATS.map((format) => {
+              const Icon = FORMAT_ICONS[format];
+              const weekly = frequency[FORMAT_FREQUENCY_KEY[format]];
+              return (
+                <li key={format} className={format}>
+                  <Icon size={14} aria-hidden />
+                  <span>{CONTENT_FORMAT_LABELS[format]}</span>
+                  <strong>
+                    {cycle.filter((item) => item.format === format).length}/{weekly * CYCLE_WEEKS}
+                  </strong>
+                  <span className="hint">{weekly}/semana</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+        <div>
+          <div className="label">Execução por pilar</div>
+          <PillarExecution pillars={strategy.pillars} cycle={cycle} />
+        </div>
       </div>
     </section>
   );

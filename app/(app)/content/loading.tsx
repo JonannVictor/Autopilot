@@ -1,16 +1,14 @@
+import { PageHeader } from '@/components/ui/page-header';
+
 export default function ContentLoading() {
   return (
     <main className="main" aria-busy="true">
-      <div className="top">
-        <div>
-          <div className="eyebrow">CONTENT ENGINE</div>
-          <h1 className="title">Conteúdos</h1>
-          <div className="sub">Carregando os conteúdos…</div>
-        </div>
-      </div>
-      <div className="brand-page">
+      <PageHeader eyebrow="Content Engine" title="Conteúdos" description="Carregando os conteúdos…" />
+      <div className="page-stack">
+        <div className="skeleton" style={{ height: 240 }} />
+        <div className="skeleton" style={{ height: 96 }} />
         {[0, 1, 2].map((i) => (
-          <div className="card skeleton" key={i} />
+          <div className="skeleton" style={{ height: 150 }} key={i} />
         ))}
       </div>
     </main>

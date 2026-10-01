@@ -74,7 +74,7 @@ export function StrategyGenerator({ ready, missing, recommended, hasDraft, hasAc
 
   const title = hasActive || hasDraft ? 'Gerar nova versão com IA' : 'Gerar estratégia com IA';
   return (
-    <section className="card autofill-card" aria-labelledby="strategy-generate-title">
+    <section className={`card ai-card${hasActive || hasDraft ? ' compact' : ''}`} aria-labelledby="strategy-generate-title">
       {step.name === 'idle' && step.message && (
         <div className="alert success" role="status">
           ✓ {step.message}
@@ -90,44 +90,42 @@ export function StrategyGenerator({ ready, missing, recommended, hasDraft, hasAc
           )}
         </div>
       )}
-      <div className="autofill-head">
-        <span className="autofill-icon" aria-hidden>
-          <Sparkles size={20} />
+      <div className="ai-card-main">
+        <span className="ai-icon" aria-hidden>
+          <Sparkles size={18} />
         </span>
-        <div>
-          <h2 id="strategy-generate-title">✨ {title}</h2>
+        <div className="ai-card-body">
+          <h2 id="strategy-generate-title">{title}</h2>
           <p className="hint">
             O Autopilot lê o Brand Brain e propõe objetivo, pilares de conteúdo, temas e o papel de cada formato para as
             próximas 4 semanas. A proposta fica como rascunho até você revisar e ativar.
           </p>
           {hasDraft && <p className="hint">Gerar de novo substitui o rascunho atual (ele fica no histórico).</p>}
+          {ready && recommended.length > 0 && (
+            <p className="hint">
+              Dica: preencher {recommended.join(', ')} no{' '}
+              <Link className="link" href="/brand">
+                Brand Brain
+              </Link>{' '}
+              deixa a estratégia mais específica.
+            </p>
+          )}
+        </div>
+        <div className="ai-card-actions">
+          <button type="button" className="btn primary" onClick={generate} disabled={!ready}>
+            <Sparkles size={16} aria-hidden /> {step.name === 'error' ? 'Tentar novamente' : title}
+          </button>
         </div>
       </div>
 
-      {!ready ? (
+      {!ready && (
         <div className="alert info" role="note">
           Para gerar a estratégia, complete no Brand Brain: {missing.join(', ')}.{' '}
           <Link className="link" href="/brand">
             Ir para Minha marca
           </Link>
         </div>
-      ) : (
-        recommended.length > 0 && (
-          <p className="hint">
-            Dica: preencher {recommended.join(', ')} no{' '}
-            <Link className="link" href="/brand">
-              Brand Brain
-            </Link>{' '}
-            deixa a estratégia mais específica.
-          </p>
-        )
       )}
-
-      <div className="autofill-options">
-        <button type="button" className="btn primary" onClick={generate} disabled={!ready}>
-          <Sparkles size={16} aria-hidden /> {step.name === 'error' ? 'Tentar novamente' : title}
-        </button>
-      </div>
     </section>
   );
 }
@@ -143,12 +141,12 @@ function ProgressCard({ stage, onCancel }: { stage: StrategyStage; onCancel: () 
   }, []);
 
   return (
-    <section className="card autofill-card" aria-labelledby="strategy-progress-title" aria-busy="true">
-      <div className="autofill-head">
-        <span className="autofill-icon spinning" aria-hidden>
-          <Loader2 size={20} />
+    <section className="card ai-card" aria-labelledby="strategy-progress-title" aria-busy="true">
+      <div className="ai-card-main">
+        <span className="ai-icon spinning" aria-hidden>
+          <Loader2 size={18} />
         </span>
-        <div>
+        <div className="ai-card-body">
           <h2 id="strategy-progress-title">Montando sua estratégia…</h2>
           <p className="hint">Isso costuma levar menos de um minuto · {seconds}s</p>
         </div>

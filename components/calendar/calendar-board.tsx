@@ -1,11 +1,12 @@
 'use client';
 
-import { AlertTriangle, CalendarDays } from 'lucide-react';
+import { AlertTriangle, CalendarDays, CalendarX } from 'lucide-react';
 import Link from 'next/link';
 import { startTransition, useActionState, useOptimistic, useState, type DragEvent } from 'react';
 import { rescheduleContentAction } from '@/app/(app)/calendar/actions';
 import { FormAlert } from '@/components/auth/form-parts';
 import { formatPlannedDate, STATUS_LABELS } from '@/components/content/labels';
+import { EmptyState } from '@/components/ui/empty-state';
 import { isSameMonth, WEEKDAYS_SHORT, weekday, type CalendarView } from '@/lib/calendar/view';
 import { CONTENT_FORMAT_LABELS, OBJECTIVE_LABELS, type ContentObjective } from '@/lib/content/constants';
 import { addDays, PLANNED_DATE_MAX_DAYS_AHEAD } from '@/lib/content/review';
@@ -111,7 +112,7 @@ export function CalendarBoard({ view, focusDate, today, days, entries, undated, 
       {view === 'day' ? (
         <section className="card calendar-day" aria-label={`Conteúdos de ${formatPlannedDate(focusDate)}`} {...dropTarget(focusDate)}>
           {(byDay.get(focusDate) ?? []).length === 0 ? (
-            <div className="empty">Nenhum conteúdo planejado para este dia.</div>
+            <EmptyState icon={CalendarX} title="Nenhum conteúdo planejado para este dia." />
           ) : (
             <ul className="calendar-day-list">{(byDay.get(focusDate) ?? []).map((entry) => <li key={entry.id}>{card(entry, 'full')}</li>)}</ul>
           )}
@@ -147,6 +148,7 @@ export function CalendarBoard({ view, focusDate, today, days, entries, undated, 
                       <span className="calendar-date-weekday">{WEEKDAYS_SHORT[weekday(day)]}</span>
                       {Number(day.slice(8, 10))}
                     </Link>
+                    {day === today && <span className="calendar-today-tag">Hoje</span>}
                     <ul className="calendar-items">{items.map((entry) => <li key={entry.id}>{card(entry, view === 'week' ? 'full' : 'compact')}</li>)}</ul>
                   </div>
                 );
@@ -158,7 +160,7 @@ export function CalendarBoard({ view, focusDate, today, days, entries, undated, 
 
       {withoutDate.length > 0 && (
         <section className="card calendar-undated" aria-labelledby="calendar-undated-title">
-          <h2 id="calendar-undated-title" className="strategy-heading">
+          <h2 id="calendar-undated-title" className="calendar-undated-title">
             <CalendarDays size={16} aria-hidden /> Sem data planejada ({withoutDate.length})
           </h2>
           <ul className="calendar-items inline">{withoutDate.map((entry) => <li key={entry.id}>{card(entry, 'compact')}</li>)}</ul>

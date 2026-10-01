@@ -1,16 +1,22 @@
+import { ArrowRight } from 'lucide-react';
+import Link from 'next/link';
+import { SignOutButton } from '@/components/auth/sign-out-button';
+import { FrequencyForm } from '@/components/settings/frequency-form';
+import { PageHeader } from '@/components/ui/page-header';
+import { FORMAT_ICONS } from '@/components/ui/visuals';
 import { requireCurrentOrganization } from '@/lib/organization/current';
-import { canManageSettings } from '@/lib/organization/roles';
+import { canEditBrand, canManageSettings, ROLE_LABELS } from '@/lib/organization/roles';
 import { FREQUENCY_KEYS, FREQUENCY_LABELS, weeklyTotal } from '@/lib/settings/frequency';
 import { getOrganizationSettings, type OrganizationSettings } from '@/lib/settings/repository';
 import { STRATEGY_PERIOD_DAYS } from '@/lib/strategy/constants';
 import { createClient } from '@/lib/supabase/server';
-import { FrequencyForm } from '@/components/settings/frequency-form';
 
 const CYCLE_WEEKS = STRATEGY_PERIOD_DAYS / 7;
+const FREQUENCY_ICON = { posts: FORMAT_ICONS.post, stories: FORMAT_ICONS.story, reels: FORMAT_ICONS.reel };
 
 export default async function SettingsPage() {
   // Organization and role come from the server-side membership, never from the URL.
-  const { organization, role } = await requireCurrentOrganization();
+  const { organization, role, user } = await requireCurrentOrganization();
   const canManage = canManageSettings(role);
 
   let settings: OrganizationSettings | null = null;
@@ -22,51 +28,93 @@ export default async function SettingsPage() {
 
   return (
     <main className="main">
-      <div className="top">
-        <div>
-          <div className="eyebrow">AUTOPILOT</div>
-          <h1 className="title">Configurações</h1>
-          <div className="sub">Quanto conteúdo o Autopilot planeja para a sua marca.</div>
-        </div>
-      </div>
+      <PageHeader eyebrow="Autopilot" title="Configurações" description="Como o Autopilot trabalha para a sua organização." />
 
-      <div className="brand-page">
-        {!settings ? (
-          <div className="alert error" role="alert">
-            Não foi possível carregar as configurações agora. Recarregue a página em instantes.
-          </div>
-        ) : (
-          <section className="card" aria-labelledby="frequency-title">
-            <h2 id="frequency-title" className="strategy-section-title">
-              Frequência semanal
-            </h2>
+      <div className="settings-panel card">
+        <section className="settings-section" aria-labelledby="frequency-title">
+          <div className="settings-section-head">
+            <h2 id="frequency-title">Frequência semanal</h2>
             <p className="hint">
               A Content Engine usa estes números para montar cada semana de conteúdos. A mudança vale para as próximas
               gerações; conteúdos já criados não mudam.
             </p>
-
-            {canManage ? (
+          </div>
+          <div className="settings-section-body">
+            {!settings ? (
+              <div className="alert error" role="alert">
+                Não foi possível carregar as configurações agora. Recarregue a página em instantes.
+              </div>
+            ) : canManage ? (
               <FrequencyForm frequency={settings.postingFrequency} cycleWeeks={CYCLE_WEEKS} updatedAt={settings.updatedAt} />
             ) : (
               <>
                 <div className="alert info" role="note">
                   Você pode consultar as configurações, mas somente proprietários e administradores podem alterá-las.
                 </div>
-                <dl className="frequency-grid readonly">
-                  {FREQUENCY_KEYS.map((key) => (
-                    <div className="format-card" key={key}>
-                      <dt className="label">{FREQUENCY_LABELS[key]} por semana</dt>
-                      <dd className="metric">{settings.postingFrequency[key]}</dd>
-                    </div>
-                  ))}
+                <dl className="frequency-list readonly">
+                  {FREQUENCY_KEYS.map((key) => {
+                    const Icon = FREQUENCY_ICON[key];
+                    return (
+                      <div className="frequency-row" key={key}>
+                        <span className="frequency-icon" aria-hidden>
+                          <Icon size={16} />
+                        </span>
+                        <dt>{FREQUENCY_LABELS[key]} por semana</dt>
+                        <dd className="frequency-value">{settings.postingFrequency[key]}</dd>
+                      </div>
+                    );
+                  })}
                 </dl>
-                <p className="hint">
-                  Total: {weeklyTotal(settings.postingFrequency)} conteúdos por semana.
-                </p>
+                <p className="hint">Total: {weeklyTotal(settings.postingFrequency)} conteúdos por semana.</p>
               </>
             )}
-          </section>
-        )}
+          </div>
+        </section>
+
+        <section className="settings-section" aria-labelledby="organization-title">
+          <div className="settings-section-head">
+            <h2 id="organization-title">Organização</h2>
+            <p className="hint">Os dados da empresa ficam no Brand Brain, junto com o restante do contexto da marca.</p>
+          </div>
+          <div className="settings-section-body">
+            <dl className="info-list">
+              <div>
+                <dt>Nome</dt>
+                <dd>{organization.name}</dd>
+              </div>
+              <div>
+                <dt>Segmento</dt>
+                <dd>{organization.segment || '—'}</dd>
+              </div>
+              <div>
+                <dt>Cidade</dt>
+                <dd>{organization.city || '—'}</dd>
+              </div>
+              <div>
+                <dt>Seu papel</dt>
+                <dd>{ROLE_LABELS[role]}</dd>
+              </div>
+            </dl>
+            {canEditBrand(role) && (
+              <Link className="link-arrow" href="/brand">
+                Editar em Minha marca <ArrowRight size={14} aria-hidden />
+              </Link>
+            )}
+          </div>
+        </section>
+
+        <section className="settings-section" aria-labelledby="account-title">
+          <div className="settings-section-head">
+            <h2 id="account-title">Conta</h2>
+            <p className="hint">A sessão deste navegador.</p>
+          </div>
+          <div className="settings-section-body settings-account">
+            <span>
+              Conectado como <strong>{user.email}</strong>
+            </span>
+            <SignOutButton className="btn small" />
+          </div>
+        </section>
       </div>
     </main>
   );

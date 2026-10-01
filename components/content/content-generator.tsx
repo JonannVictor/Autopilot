@@ -81,7 +81,7 @@ export function ContentGenerator({ blocked, next }: ContentGeneratorProps) {
   const errorLink = step.name === 'error' && step.code ? FIX_LINKS[step.code] : undefined;
   const blockedLink = blocked ? FIX_LINKS[blocked.code] : undefined;
   return (
-    <section className="card autofill-card" aria-labelledby="content-generate-title">
+    <section className="card ai-card compact" aria-labelledby="content-generate-title">
       {step.name === 'done' && (
         <div className="alert success" role="status">
           ✓ {step.message}
@@ -104,17 +104,13 @@ export function ContentGenerator({ blocked, next }: ContentGeneratorProps) {
           )}
         </div>
       )}
-      <div className="autofill-head">
-        <span className="autofill-icon" aria-hidden>
-          <Sparkles size={20} />
+      <div className="ai-card-main">
+        <span className="ai-icon" aria-hidden>
+          <Sparkles size={18} />
         </span>
-        <div>
-          <h2 id="content-generate-title">✨ Gerar conteúdos da próxima semana</h2>
-          <p className="hint">
-            O Autopilot distribui os formatos pela frequência configurada e os pilares pelos percentuais da estratégia ativa,
-            evita repetir o que já existe e escreve cada conteúdo a partir do Brand Brain. Tudo nasce como rascunho.
-          </p>
-          {next && !blocked && (
+        <div className="ai-card-body">
+          <h2 id="content-generate-title">Gerar conteúdos da próxima semana</h2>
+          {next && !blocked ? (
             <p className="hint">
               Próxima geração: <strong>{formatDay(next.start)}</strong> a <strong>{formatDay(next.end)}</strong> · {next.posts} posts,{' '}
               {next.stories} stories e {next.reels} reels (
@@ -123,7 +119,16 @@ export function ContentGenerator({ blocked, next }: ContentGeneratorProps) {
               </Link>
               ).
             </p>
-          )}
+          ) : null}
+          <p className="hint">
+            O Autopilot distribui os formatos pela frequência configurada e os pilares pelos percentuais da estratégia ativa,
+            evita repetir o que já existe e escreve cada conteúdo a partir do Brand Brain. Tudo nasce como rascunho.
+          </p>
+        </div>
+        <div className="ai-card-actions">
+          <button type="button" className="btn primary" onClick={generate} disabled={Boolean(blocked)}>
+            <Sparkles size={16} aria-hidden /> {step.name === 'error' ? 'Tentar novamente' : 'Gerar próxima semana'}
+          </button>
         </div>
       </div>
 
@@ -137,12 +142,6 @@ export function ContentGenerator({ blocked, next }: ContentGeneratorProps) {
           )}
         </div>
       )}
-
-      <div className="autofill-options">
-        <button type="button" className="btn primary" onClick={generate} disabled={Boolean(blocked)}>
-          <Sparkles size={16} aria-hidden /> {step.name === 'error' ? 'Tentar novamente' : 'Gerar próxima semana'}
-        </button>
-      </div>
     </section>
   );
 }
@@ -158,12 +157,12 @@ function ProgressCard({ stage, onCancel }: { stage: ContentStage; onCancel: () =
   }, []);
 
   return (
-    <section className="card autofill-card" aria-labelledby="content-progress-title" aria-busy="true">
-      <div className="autofill-head">
-        <span className="autofill-icon spinning" aria-hidden>
+    <section className="card ai-card" aria-labelledby="content-progress-title" aria-busy="true">
+      <div className="ai-card-main">
+        <span className="ai-icon spinning" aria-hidden>
           <Loader2 size={20} />
         </span>
-        <div>
+        <div className="ai-card-body">
           <h2 id="content-progress-title">Escrevendo a semana de conteúdos…</h2>
           <p className="hint">Isso costuma levar de 30 segundos a 2 minutos · {seconds}s</p>
         </div>

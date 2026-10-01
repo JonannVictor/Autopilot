@@ -1,17 +1,12 @@
+import { PageHeader } from '@/components/ui/page-header';
+
 export default function StrategyLoading() {
   return (
     <main className="main" aria-busy="true">
-      <div className="top">
-        <div>
-          <div className="eyebrow">STRATEGY ENGINE</div>
-          <h1 className="title">Estratégia</h1>
-          <div className="sub">Carregando a estratégia…</div>
-        </div>
-      </div>
-      <div className="brand-page">
-        {[0, 1].map((i) => (
-          <div className="card skeleton" key={i} />
-        ))}
+      <PageHeader eyebrow="Strategy Engine" title="Estratégia" description="Carregando a estratégia…" />
+      <div className="page-stack">
+        <div className="skeleton" style={{ height: 96 }} />
+        <div className="skeleton" style={{ height: 520 }} />
       </div>
     </main>
   );

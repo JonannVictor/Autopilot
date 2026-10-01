@@ -90,9 +90,7 @@ function BrandBrainFields({
       noValidate
     >
       <fieldset className="plain" disabled={!canEdit}>
-        <section className="card form-section">
-          <h2>Empresa</h2>
-          <p className="hint">Dados da organização, usados em todo o Autopilot.</p>
+        <FormSection id="brand-identity" title="Identidade" description="Quem é a empresa. Dados da organização, usados em todo o Autopilot.">
           <div className="form-grid">
             <Field name="name" label="Nome da empresa" required maxLength={120} defaultValue={organization.name} error={errors.name} />
             <Field name="segment" label="Segmento" required maxLength={120} defaultValue={organization.segment} error={errors.segment} />
@@ -108,29 +106,9 @@ function BrandBrainFields({
             defaultValue={organization.description}
             error={errors.description}
           />
-        </section>
+        </FormSection>
 
-        <section className="card form-section">
-          <h2>Identidade da marca</h2>
-          <p className="hint">Como a marca fala e para quem. A IA segue estas regras em tudo o que produzir.</p>
-          <Field
-            name="tone_of_voice"
-            label="Tom de voz"
-            multiline
-            maxLength={BRAND_LIMITS.toneOfVoice}
-            placeholder="Ex.: próximo e confiante, sem jargões técnicos."
-            defaultValue={profile.toneOfVoice ?? ''}
-            error={errors.tone_of_voice}
-          />
-          <Field
-            name="audience"
-            label="Público-alvo"
-            multiline
-            maxLength={BRAND_LIMITS.audience}
-            placeholder="Quem compra da empresa: perfil, região, momento de vida ou de negócio."
-            defaultValue={profile.audience ?? ''}
-            error={errors.audience}
-          />
+        <FormSection id="brand-positioning" title="Posicionamento" description="O que diferencia a marca e o contexto que a IA precisa conhecer.">
           <ListInput
             name="differentials"
             label="Diferenciais"
@@ -139,17 +117,6 @@ function BrandBrainFields({
             limit={BRAND_LIMITS.differentials}
             placeholder="Digite um diferencial e pressione Enter"
             error={errors.differentials}
-            onChange={checkDirty}
-          />
-          <ListInput
-            name="forbidden_words"
-            label="Palavras e assuntos proibidos"
-            hint="Separe por vírgula"
-            initial={profile.forbiddenWords}
-            limit={BRAND_LIMITS.forbiddenWords}
-            placeholder="Ex.: barato, promoção relâmpago"
-            splitOnComma
-            error={errors.forbidden_words}
             onChange={checkDirty}
           />
           <Field
@@ -161,11 +128,18 @@ function BrandBrainFields({
             defaultValue={profile.context ?? ''}
             error={errors.brand_context}
           />
-        </section>
+        </FormSection>
 
-        <section className="card form-section">
-          <h2>Persona</h2>
-          <p className="hint">O cliente ideal, descrito como uma pessoa.</p>
+        <FormSection id="brand-audience" title="Público e persona" description="Para quem a marca fala. O cliente ideal, descrito como uma pessoa.">
+          <Field
+            name="audience"
+            label="Público-alvo"
+            multiline
+            maxLength={BRAND_LIMITS.audience}
+            placeholder="Quem compra da empresa: perfil, região, momento de vida ou de negócio."
+            defaultValue={profile.audience ?? ''}
+            error={errors.audience}
+          />
           <Field
             name="persona_name"
             label="Nome da persona"
@@ -202,11 +176,32 @@ function BrandBrainFields({
               onChange={checkDirty}
             />
           </div>
-        </section>
+        </FormSection>
 
-        <section className="card form-section">
-          <h2>Objetivos</h2>
-          <p className="hint">O que o marketing precisa gerar. Escolha sugestões ou escreva os seus; o primeiro é o principal.</p>
+        <FormSection id="brand-voice" title="Voz da marca" description="Como a marca fala. A IA segue estas regras em tudo o que produzir.">
+          <Field
+            name="tone_of_voice"
+            label="Tom de voz"
+            multiline
+            maxLength={BRAND_LIMITS.toneOfVoice}
+            placeholder="Ex.: próximo e confiante, sem jargões técnicos."
+            defaultValue={profile.toneOfVoice ?? ''}
+            error={errors.tone_of_voice}
+          />
+          <ListInput
+            name="forbidden_words"
+            label="Palavras e assuntos proibidos"
+            hint="Separe por vírgula"
+            initial={profile.forbiddenWords}
+            limit={BRAND_LIMITS.forbiddenWords}
+            placeholder="Ex.: barato, promoção relâmpago"
+            splitOnComma
+            error={errors.forbidden_words}
+            onChange={checkDirty}
+          />
+        </FormSection>
+
+        <FormSection id="brand-objectives" title="Objetivos" description="O que o marketing precisa gerar. Escolha sugestões ou escreva os seus; o primeiro é o principal.">
           <ListInput
             name="objectives"
             label="Objetivos de marketing"
@@ -217,13 +212,12 @@ function BrandBrainFields({
             error={errors.objectives}
             onChange={checkDirty}
           />
-        </section>
+        </FormSection>
 
-        <section className="card form-section">
-          <h2>Identidade visual</h2>
+        <FormSection id="brand-visual" title="Identidade visual" description="Cores e logo que orientam as direções visuais dos conteúdos.">
           <ColorListInput initial={profile.colors} error={errors.colors} onChange={checkDirty} />
           <LogoField initial={profile.logoUrl ?? ''} error={errors.logo_url} />
-        </section>
+        </FormSection>
       </fieldset>
 
       {canEdit && (
@@ -311,5 +305,18 @@ export function LogoField({ initial, error, idPrefix }: { initial: string; error
           />
         ))}
     </div>
+  );
+}
+
+/** A Brand Brain section: title and purpose on the left, fields on the right (stacked on small screens). */
+export function FormSection({ id, title, description, children }: { id: string; title: string; description: string; children: React.ReactNode }) {
+  return (
+    <section className="card form-section split" aria-labelledby={id}>
+      <div className="form-section-head">
+        <h2 id={id}>{title}</h2>
+        <p className="hint">{description}</p>
+      </div>
+      <div className="form-section-body">{children}</div>
+    </section>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
-import { ArrowLeft, Check, Sparkles } from 'lucide-react';
-import { useActionState, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, Database, Sparkles } from 'lucide-react';
+import { Fragment, useActionState, useEffect, useRef, useState } from 'react';
 import { approveBrandSuggestion } from '@/app/(app)/brand/actions';
 import { Field, FormAlert } from '@/components/auth/form-parts';
 import { initialFormState } from '@/lib/auth/form-state';
@@ -10,6 +10,7 @@ import { BRAND_LIMITS } from '@/lib/brand/limits';
 import { OBJECTIVE_SUGGESTIONS } from '@/lib/brand/types';
 import { LogoField } from './brand-brain-form';
 import { ColorListInput } from './color-list-input';
+import { FlowSteps } from './flow-steps';
 import { ListInput } from './list-input';
 import { useSubmitWithoutReset } from './use-submit';
 
@@ -95,11 +96,18 @@ function ValueChoice({
   choice: Choice;
   onChoose: (choice: Choice) => void;
 }) {
-  const options: { id: Choice; title: string; tag: React.ReactNode; text: string }[] = [
-    { id: 'current', title: 'Valor atual', tag: <span className="source-note existing">Salvo no Brand Brain</span>, text: suggested.previous },
+  const options: { id: Choice; title: string; icon: React.ReactNode; tag: React.ReactNode; text: string }[] = [
+    {
+      id: 'current',
+      title: 'Valor atual',
+      icon: <Database size={13} aria-hidden />,
+      tag: <span className="source-note existing">Salvo no Brand Brain</span>,
+      text: suggested.previous,
+    },
     {
       id: 'suggestion',
       title: 'Sugestão encontrada',
+      icon: <Sparkles size={13} aria-hidden />,
       tag: (
         <span className={`source-note ${suggested.source}`}>
           {suggested.source === 'inferred' && <Sparkles size={12} aria-hidden />} {SOURCE_LABEL[suggested.source]}
@@ -110,18 +118,25 @@ function ValueChoice({
   ];
   return (
     <div className="value-choice" role="group" aria-label={`${label}: escolha o valor`}>
-      {options.map((option) => {
+      {options.map((option, index) => {
         const selected = choice === option.id;
         return (
+          <Fragment key={option.id}>
+            {index > 0 && (
+              <span className="value-choice-arrow" aria-hidden>
+                <ArrowRight size={16} />
+              </span>
+            )}
           <button
-            key={option.id}
             type="button"
-            className={`value-option${selected ? ' selected' : ''}`}
+            className={`value-option ${option.id}${selected ? ' selected' : ''}`}
             aria-pressed={selected}
             onClick={() => onChoose(option.id)}
           >
             <span className="value-option-head">
-              <span className="value-option-title">{option.title}</span>
+              <span className="value-option-title">
+                {option.icon} {option.title}
+              </span>
               {selected ? (
                 <span className="value-option-state">
                   <Check size={13} aria-hidden /> Em uso
@@ -133,6 +148,7 @@ function ValueChoice({
             <span className="value-option-text">{option.text}</span>
             {option.tag}
           </button>
+          </Fragment>
         );
       })}
     </div>
@@ -259,7 +275,8 @@ export function SuggestionReview({
       className="brand-form suggestion-review"
       noValidate
     >
-      <section className="card review-head">
+      <section className="card ai-card feature review-head">
+        <FlowSteps current={2} />
         <div className="eyebrow">
           <Sparkles size={14} aria-hidden /> SUGESTÃO DA IA · NÃO SALVA AINDA
         </div>

@@ -8,7 +8,8 @@ import { initialFormState, type FormState } from '@/lib/auth/form-state';
 import { STRATEGY_LIMITS } from '@/lib/strategy/constants';
 import { STRATEGY_FORMATS, type ContentStrategy } from '@/lib/strategy/types';
 import type { StrategyField } from '@/lib/strategy/validation';
-import { FORMAT_LABELS, FREQUENCY_KEY, StrategyMeta, StrategyWarnings } from './strategy-view';
+import { FORMAT_ICONS, pillarStyle, StrategyDistribution } from '@/components/ui/visuals';
+import { FORMAT_GUIDANCE, FORMAT_LABELS, FREQUENCY_KEY, StrategyMeta, StrategyWarnings } from './strategy-view';
 
 const L = STRATEGY_LIMITS;
 export const DRAFT_FORM_ID = 'strategy-draft-form';
@@ -131,7 +132,7 @@ function DraftFields({
               <h3 className="strategy-heading">Pilares de conteúdo</h3>
               <p className="hint">
                 De {L.pillars.min} a {L.pillars.max} pilares. Os percentuais somam 100%:{' '}
-                <strong className={total === 100 ? 'total-ok' : 'total-off'}>{total}%</strong>
+                <strong className={`badge ${total === 100 ? 'tone-success' : 'tone-warning'}`}>{total}%</strong>
               </p>
             </div>
             <button type="button" className="btn small" onClick={addPillar} disabled={pillars.length >= L.pillars.max}>
@@ -143,11 +144,15 @@ function DraftFields({
               {errors.pillars}
             </p>
           )}
+          <StrategyDistribution pillars={pillars.map((pillar) => ({ name: pillar.name, percentage: Number(pillar.percentage) || 0 }))} />
 
-          <ol className="pillar-list">
+          <ol className="pillar-edit-list">
             {pillars.map((pillar, index) => (
-              <li key={pillar.key} className="pillar pillar-edit">
+              <li key={pillar.key} className="pillar-edit" style={pillarStyle(index)}>
                 <div className="pillar-row">
+                  <span className="pillar-number" aria-hidden>
+                    {String(index + 1).padStart(2, '0')}
+                  </span>
                   <div className="field">
                     <label htmlFor={`pillar-name-${pillar.key}`}>Pilar {index + 1}</label>
                     <input
@@ -240,19 +245,33 @@ function DraftFields({
             </p>
           )}
           <div className="format-grid">
-            {STRATEGY_FORMATS.map((format) => (
-              <div className="field" key={format}>
-                <label htmlFor={`format-${format}`}>
-                  {FORMAT_LABELS[format]} · {draft.frequency[FREQUENCY_KEY[format]]}/semana
-                </label>
-                <textarea
-                  id={`format-${format}`}
-                  name={`format_${format}_purpose`}
-                  maxLength={L.formatPurpose}
-                  defaultValue={draft.formats[format].purpose}
-                />
-              </div>
-            ))}
+            {STRATEGY_FORMATS.map((format) => {
+              const Icon = FORMAT_ICONS[format];
+              return (
+                <div className={`format-card ${format}`} key={format}>
+                  <div className="format-head">
+                    <span className="format-icon" aria-hidden>
+                      <Icon size={16} />
+                    </span>
+                    <strong>{FORMAT_LABELS[format]}</strong>
+                  </div>
+                  <div className="format-frequency">
+                    {draft.frequency[FREQUENCY_KEY[format]]}
+                    <span>/semana · {draft.formats[format].share}% do volume</span>
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`format-${format}`}>Função na estratégia</label>
+                    <textarea
+                      id={`format-${format}`}
+                      name={`format_${format}_purpose`}
+                      maxLength={L.formatPurpose}
+                      defaultValue={draft.formats[format].purpose}
+                    />
+                  </div>
+                  <p className="hint">{FORMAT_GUIDANCE[format]}</p>
+                </div>
+              );
+            })}
           </div>
         </fieldset>
       </form>

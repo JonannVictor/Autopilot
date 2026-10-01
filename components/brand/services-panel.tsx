@@ -28,43 +28,43 @@ export function ServicesPanel({ services, canEdit }: { services: Service[]; canE
   const activeCount = services.filter((service) => service.active).length;
 
   return (
-    <section className="card form-section services" aria-labelledby="services-title">
-      <div className="section-head">
-        <div>
-          <h2 id="services-title">Serviços</h2>
-          <p className="hint">
-            O que a empresa vende. A IA só usa os serviços <strong>ativos</strong> e nunca inventa outros.
-            {services.length > 0 && ` ${activeCount} de ${services.length} ativos.`}
-          </p>
-        </div>
+    <section className="card form-section split services" aria-labelledby="services-title">
+      <div className="form-section-head">
+        <h2 id="services-title">Serviços</h2>
+        <p className="hint">
+          O que a empresa vende. A IA só usa os serviços <strong>ativos</strong> e nunca inventa outros.
+          {services.length > 0 && ` ${activeCount} de ${services.length} ativos.`}
+        </p>
       </div>
 
-      {services.length === 0 ? (
-        <div className="empty">
-          Nenhum serviço cadastrado ainda.
-          {canEdit ? ' Adicione o primeiro abaixo.' : ' Um proprietário ou administrador pode cadastrá-los.'}
-        </div>
-      ) : (
-        <ul className="service-list">
-          {services.map((service) => (
-            <ServiceItem key={service.id} service={service} canEdit={canEdit} />
-          ))}
-        </ul>
-      )}
+      <div className="form-section-body">
+        {services.length === 0 ? (
+          <div className="empty">
+            Nenhum serviço cadastrado ainda.
+            {canEdit ? ' Adicione o primeiro abaixo.' : ' Um proprietário ou administrador pode cadastrá-los.'}
+          </div>
+        ) : (
+          <ul className="service-list">
+            {services.map((service) => (
+              <ServiceItem key={service.id} service={service} canEdit={canEdit} />
+            ))}
+          </ul>
+        )}
 
-      {canEdit && (
-        <ServiceEditor
-          action={createServiceAction}
-          summary={
-            <>
-              <Plus size={16} aria-hidden /> Novo serviço
-            </>
-          }
-          summaryClassName="btn primary"
-          formId="service-create-form"
-          submitLabel="Criar serviço"
-        />
-      )}
+        {canEdit && (
+          <ServiceEditor
+            action={createServiceAction}
+            summary={
+              <>
+                <Plus size={16} aria-hidden /> Novo serviço
+              </>
+            }
+            summaryClassName="btn primary"
+            formId="service-create-form"
+            submitLabel="Criar serviço"
+          />
+        )}
+      </div>
     </section>
   );
 }

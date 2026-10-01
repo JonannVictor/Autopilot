@@ -1,15 +1,11 @@
+import { PageHeader } from '@/components/ui/page-header';
+
 export default function SettingsLoading() {
   return (
     <main className="main" aria-busy="true">
-      <div className="top">
-        <div>
-          <div className="eyebrow">AUTOPILOT</div>
-          <h1 className="title">Configurações</h1>
-          <div className="sub">Carregando as configurações…</div>
-        </div>
-      </div>
-      <div className="brand-page">
-        <div className="card skeleton" />
+      <PageHeader eyebrow="Autopilot" title="Configurações" description="Carregando as configurações…" />
+      <div className="page-stack">
+        <div className="skeleton" style={{ height: 420 }} />
       </div>
     </main>
   );

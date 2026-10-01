@@ -1,7 +1,8 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
 import Link from 'next/link';
 import { CalendarBoard, type CalendarEntry } from '@/components/calendar/calendar-board';
 import { STATUS_LABELS } from '@/components/content/labels';
+import { PageHeader } from '@/components/ui/page-header';
 import {
   CALENDAR_FORMATS,
   CALENDAR_STATUSES,
@@ -72,8 +73,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const pillars = [...new Set([...strategyPillars, ...[...dated, ...undated].map((item) => item.pillar).filter((pillar): pillar is string => Boolean(pillar))])];
   const shown = filterCalendarItems(dated, params.filters);
   const shownUndated = filterCalendarItems(undated, params.filters);
-  const filtered = Boolean(params.filters.format || params.filters.pillar || params.filters.status);
   const href = (changes: Partial<CalendarParams>) => calendarHref({ ...params, ...changes }, today);
+  const noFilters = { format: null, pillar: null, status: null };
+  // Each active filter as a chip that removes only itself.
+  const activeFilters = [
+    params.filters.format && { label: `Formato: ${FORMAT_LABEL[params.filters.format]}`, href: href({ filters: { ...params.filters, format: null } }) },
+    params.filters.pillar && { label: `Pilar: ${params.filters.pillar}`, href: href({ filters: { ...params.filters, pillar: null } }) },
+    params.filters.status && { label: `Status: ${STATUS_LABELS[params.filters.status]}`, href: href({ filters: { ...params.filters, status: null } }) },
+  ].filter((filter): filter is { label: string; href: string } => Boolean(filter));
+  const filtered = activeFilters.length > 0;
 
   return (
     <main className="main">
@@ -82,85 +90,120 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       <div className="calendar-page">
         <section className="card calendar-toolbar" aria-label="Navegação do calendário">
           <div className="calendar-nav">
-            <Link className="btn small" href={href({ date: shiftDate(params.view, params.date, -1) })} aria-label="Anterior">
-              <ChevronLeft size={16} aria-hidden />
-            </Link>
-            <Link className="btn small" href={href({ date: today })}>
-              Hoje
-            </Link>
-            <Link className="btn small" href={href({ date: shiftDate(params.view, params.date, 1) })} aria-label="Próximo">
-              <ChevronRight size={16} aria-hidden />
-            </Link>
+            <div className="calendar-stepper">
+              <Link className="btn small icon" href={href({ date: shiftDate(params.view, params.date, -1) })} aria-label="Anterior">
+                <ChevronLeft size={16} aria-hidden />
+              </Link>
+              <Link className="btn small" href={href({ date: today })}>
+                Hoje
+              </Link>
+              <Link className="btn small icon" href={href({ date: shiftDate(params.view, params.date, 1) })} aria-label="Próximo">
+                <ChevronRight size={16} aria-hidden />
+              </Link>
+            </div>
             <h2 className="calendar-title">{rangeTitle(params.view, params.date)}</h2>
           </div>
-          <nav className="review-tabs" aria-label="Visualização">
-            {CALENDAR_VIEWS.map((view) => (
-              <Link
-                key={view}
-                href={href({ view })}
-                className={`review-tab${view === params.view ? ' active' : ''}`}
-                aria-current={view === params.view ? 'page' : undefined}
-              >
-                {VIEW_LABELS[view]}
-              </Link>
-            ))}
-          </nav>
 
-          <form className="calendar-filters" method="get" action="/calendar" aria-label="Filtros">
-            {params.view !== 'month' && <input type="hidden" name="view" value={params.view} />}
-            {params.date !== today && <input type="hidden" name="date" value={params.date} />}
-            <label>
-              <span className="label">Formato</span>
-              <select name="format" defaultValue={params.filters.format ?? ''}>
-                <option value="">Todos</option>
-                {CALENDAR_FORMATS.map((format) => (
-                  <option key={format} value={format}>
-                    {FORMAT_LABEL[format]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span className="label">Pilar</span>
-              <select name="pillar" defaultValue={params.filters.pillar ?? ''}>
-                <option value="">Todos</option>
-                {params.filters.pillar && !pillars.includes(params.filters.pillar) && <option value={params.filters.pillar}>{params.filters.pillar}</option>}
-                {pillars.map((pillar) => (
-                  <option key={pillar} value={pillar}>
-                    {pillar}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span className="label">Status</span>
-              <select name="status" defaultValue={params.filters.status ?? ''}>
-                <option value="">Todos</option>
-                {CALENDAR_STATUSES.map((status) => (
-                  <option key={status} value={status}>
-                    {STATUS_LABELS[status]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="submit" className="btn small primary">
-              Filtrar
-            </button>
-            {filtered && (
-              <Link className="btn small ghost" href={href({ filters: { format: null, pillar: null, status: null } })}>
-                Limpar filtros
-              </Link>
-            )}
-          </form>
+          <div className="calendar-controls">
+            <nav className="segmented" aria-label="Visualização">
+              {CALENDAR_VIEWS.map((view) => (
+                <Link
+                  key={view}
+                  href={href({ view })}
+                  className={`segmented-item${view === params.view ? ' active' : ''}`}
+                  aria-current={view === params.view ? 'page' : undefined}
+                >
+                  {VIEW_LABELS[view]}
+                </Link>
+              ))}
+            </nav>
+
+            <details className="calendar-filter-menu" open={filtered || undefined}>
+              <summary className={`btn small${filtered ? ' active' : ''}`}>
+                <SlidersHorizontal size={14} aria-hidden /> Filtros{filtered && <span className="count">{activeFilters.length}</span>}
+              </summary>
+              <form className="calendar-filters" method="get" action="/calendar" aria-label="Filtros">
+                {params.view !== 'month' && <input type="hidden" name="view" value={params.view} />}
+                {params.date !== today && <input type="hidden" name="date" value={params.date} />}
+                <label>
+                  <span className="label">Formato</span>
+                  <select name="format" defaultValue={params.filters.format ?? ''}>
+                    <option value="">Todos</option>
+                    {CALENDAR_FORMATS.map((format) => (
+                      <option key={format} value={format}>
+                        {FORMAT_LABEL[format]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span className="label">Pilar</span>
+                  <select name="pillar" defaultValue={params.filters.pillar ?? ''}>
+                    <option value="">Todos</option>
+                    {params.filters.pillar && !pillars.includes(params.filters.pillar) && <option value={params.filters.pillar}>{params.filters.pillar}</option>}
+                    {pillars.map((pillar) => (
+                      <option key={pillar} value={pillar}>
+                        {pillar}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span className="label">Status</span>
+                  <select name="status" defaultValue={params.filters.status ?? ''}>
+                    <option value="">Todos</option>
+                    {CALENDAR_STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {STATUS_LABELS[status]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="calendar-filter-actions">
+                  {filtered && (
+                    <Link className="btn small ghost" href={href({ filters: noFilters })}>
+                      Limpar filtros
+                    </Link>
+                  )}
+                  <button type="submit" className="btn small primary">
+                    Filtrar
+                  </button>
+                </div>
+              </form>
+            </details>
+          </div>
         </section>
 
-        <p className="hint calendar-legend">
-          {shown.length} {shown.length === 1 ? 'conteúdo' : 'conteúdos'} neste período{filtered && ' (filtrado)'}.{' '}
-          {canReschedule
-            ? 'Arraste um rascunho para outro dia ou abra-o para escolher a data. Conteúdo aprovado não muda de data aqui.'
-            : 'Somente leitura.'}{' '}
-          O calendário não publica nada.
-        </p>
+        {filtered && (
+          <ul className="filter-chips" aria-label="Filtros ativos">
+            {activeFilters.map((filter) => (
+              <li key={filter.label}>
+                <Link className="pill filter-chip" href={filter.href} aria-label={`Remover filtro ${filter.label}`}>
+                  {filter.label} <X size={12} aria-hidden />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="calendar-legend">
+          <span className="calendar-count">
+            <strong>{shown.length}</strong> {shown.length === 1 ? 'conteúdo' : 'conteúdos'} neste período{filtered && ' (filtrado)'}
+          </span>
+          <ul className="legend" aria-label="Legenda">
+            {(['post', 'story', 'reel'] as const).map((format) => (
+              <li key={format}>
+                <span className={`format-dot ${format}`} aria-hidden /> {FORMAT_LABEL[format]}
+              </li>
+            ))}
+            <li>
+              <span className="status-bar status-draft" aria-hidden /> Rascunho
+            </li>
+            <li>
+              <span className="status-bar status-approved" aria-hidden /> Aprovado
+            </li>
+          </ul>
+        </div>
 
         <CalendarBoard
           view={params.view}
@@ -172,6 +215,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           canReschedule={canReschedule}
           dayHref={Object.fromEntries(range.days.map((day) => [day, href({ view: 'day', date: day })]))}
         />
+
+        <p className="hint calendar-help">
+          {canReschedule
+            ? 'Arraste um rascunho para outro dia ou abra-o para escolher a data. Conteúdo aprovado não muda de data aqui.'
+            : 'Somente leitura.'}{' '}
+          O calendário não publica nada.
+        </p>
       </div>
     </main>
   );
@@ -179,12 +229,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
 
 function Header() {
   return (
-    <div className="top">
-      <div>
-        <div className="eyebrow">CONTENT PLANNER</div>
-        <h1 className="title">Calendário</h1>
-        <div className="sub">Os conteúdos planejados por dia, com formato e status. Nada é publicado a partir daqui.</div>
-      </div>
-    </div>
+    <PageHeader
+      eyebrow="Content Planner"
+      title="Calendário"
+      description="Os conteúdos planejados por dia, com formato e status. Nada é publicado a partir daqui."
+    />
   );
 }

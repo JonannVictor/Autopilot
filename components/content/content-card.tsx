@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertTriangle, Loader2, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertTriangle, CalendarDays, CheckCircle2, ChevronDown, Loader2, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useActionState, useEffect, useRef, useState } from 'react';
 import { deleteContentDraftAction, saveContentDraftAction } from '@/app/(app)/content/actions';
@@ -20,6 +20,7 @@ import { approvalBlockers, isApproved, manuallyChangedFields, type ContentSnapsh
 import type { ContentItem } from '@/lib/content/types';
 import type { ContentField } from '@/lib/content/validation';
 import { formatDateTime } from '@/components/strategy/strategy-view';
+import { FORMAT_ICONS, pillarStyle } from '@/components/ui/visuals';
 import { runContentRegeneration } from './content-client';
 import { formatPlannedDate, STATUS_LABELS } from './labels';
 import { ApproveButton, ContentHistory, ReopenButton } from './review-actions';
@@ -33,6 +34,8 @@ const SCRIPT_LABELS: Record<ContentFormat, string> = { post: 'Roteiro', story: '
 export type ContentCardProps = {
   item: ContentItem;
   serviceName: string | null;
+  /** Position of its pillar in the active strategy (-1: not one of them), for the pillar color. */
+  pillarIndex: number;
   /** The user may edit/delete it (a draft, and the role allows it). */
   editable: boolean;
   /** It may be rewritten by the AI (a draft of the active strategy). */
@@ -57,13 +60,18 @@ export function ContentCard(props: ContentCardProps) {
   const warnings = item.generation?.warnings ?? [];
   const manualFields = manuallyChangedFields(props.versions);
   const approved = isApproved(item.status);
-  const openTexts = !approved;
+  const FormatIcon = FORMAT_ICONS[format];
+  const hasDetails = Boolean(item.topic || item.script || item.caption || item.cta || item.visualBrief || warnings.length > 0);
 
   return (
     <article id={`content-${item.id}`} className="card content-card" aria-labelledby={`content-${item.id}-title`}>
       <header className="content-card-head">
         <span className={`format-badge ${format}`}>{FORMAT_LABEL[format] ?? format}</span>
-        {item.plannedDate && <span className="hint">{formatPlannedDate(item.plannedDate)}</span>}
+        {item.plannedDate && (
+          <span className="content-date">
+            <CalendarDays size={13} aria-hidden /> {formatPlannedDate(item.plannedDate)}
+          </span>
+        )}
         {manualFields.length > 0 && (
           <span className="pill edited-tag" title={`Alterado depois da IA: ${manualFields.join(', ')}`}>
             Editado manualmente
@@ -72,57 +80,86 @@ export function ContentCard(props: ContentCardProps) {
         <span className={`pill status-${item.status}`}>{STATUS_LABELS[item.status]}</span>
       </header>
 
-      <div className="content-tags">
-        {item.pillar && <span className="pill pillar-tag">Pilar: {item.pillar}</span>}
-        {item.objective && <span className="pill">{OBJECTIVE_LABELS[item.objective]}</span>}
-        {serviceName && <span className="pill">Serviço: {serviceName}</span>}
+      <div className="content-card-body">
+        {FormatIcon && (
+          <span className={`content-format-icon ${format}`} aria-hidden>
+            <FormatIcon size={18} />
+          </span>
+        )}
+        <div className="content-card-text">
+          <h3 id={`content-${item.id}-title`}>{item.title}</h3>
+          {item.concept && <p className="content-concept">{item.concept}</p>}
+          <div className="content-tags">
+            {item.pillar && (
+              <span className="pill pillar-tag" style={pillarStyle(props.pillarIndex)}>
+                Pilar: {item.pillar}
+              </span>
+            )}
+            {item.objective && <span className="pill">{OBJECTIVE_LABELS[item.objective]}</span>}
+            {serviceName && <span className="pill">Serviço: {serviceName}</span>}
+            {warnings.length > 0 && (
+              <span className="pill tone-warning">
+                <AlertTriangle size={12} aria-hidden /> {warnings.length} {warnings.length === 1 ? 'aviso' : 'avisos'}
+              </span>
+            )}
+          </div>
+        </div>
       </div>
 
-      <h3 id={`content-${item.id}-title`}>{item.title}</h3>
-      {item.topic && (
-        <p className="hint">
-          <strong>Tema:</strong> {item.topic}
-        </p>
-      )}
-      {item.concept && <p className="content-concept">{item.concept}</p>}
-
-      {item.script && (
-        <details className="content-text" open={openTexts}>
-          <summary>{SCRIPT_LABELS[format as ContentFormat] ?? 'Roteiro'}</summary>
-          <p className="pre">{item.script}</p>
+      {hasDetails && (
+        <details className="content-details">
+          <summary>
+            Ver conteúdo completo <ChevronDown size={14} aria-hidden />
+          </summary>
+          <div className="content-details-body">
+            {item.topic && (
+              <div className="content-text">
+                <div className="label">Tema</div>
+                <p>{item.topic}</p>
+              </div>
+            )}
+            {item.script && (
+              <div className="content-text">
+                <div className="label">{SCRIPT_LABELS[format as ContentFormat] ?? 'Roteiro'}</div>
+                <p className="pre">{item.script}</p>
+              </div>
+            )}
+            {item.caption && (
+              <div className="content-text">
+                <div className="label">Legenda</div>
+                <p className="pre">{item.caption}</p>
+              </div>
+            )}
+            {item.cta && (
+              <div className="content-text">
+                <div className="label">CTA</div>
+                <p>{item.cta}</p>
+              </div>
+            )}
+            {item.visualBrief && (
+              <div className="content-text">
+                <div className="label">Direção visual</div>
+                <p>{item.visualBrief}</p>
+              </div>
+            )}
+            {warnings.length > 0 && (
+              <div className="alert info" role="note">
+                <strong>Avisos da validação</strong>
+                <ul className="plain-list">
+                  {warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         </details>
-      )}
-      {item.caption && (
-        <details className="content-text" open={openTexts}>
-          <summary>Legenda</summary>
-          <p className="pre">{item.caption}</p>
-        </details>
-      )}
-      {item.cta && (
-        <p>
-          <span className="label">CTA:</span> {item.cta}
-        </p>
-      )}
-      {item.visualBrief && (
-        <p className="hint">
-          <strong>Direção visual:</strong> {item.visualBrief}
-        </p>
-      )}
-
-      {warnings.length > 0 && (
-        <div className="alert info" role="note">
-          <strong>Avisos da validação</strong>
-          <ul className="plain-list">
-            {warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        </div>
       )}
 
       {approved && item.approvedAt && (
         <p className="approval-note">
-          ✓ Aprovado{item.approvedBy && props.people[item.approvedBy] ? ` por ${props.people[item.approvedBy]}` : ''} em {formatDateTime(item.approvedAt)}
+          <CheckCircle2 size={14} aria-hidden /> Aprovado{item.approvedBy && props.people[item.approvedBy] ? ` por ${props.people[item.approvedBy]}` : ''} em{' '}
+          {formatDateTime(item.approvedAt)}
         </p>
       )}
 
@@ -131,7 +168,7 @@ export function ContentCard(props: ContentCardProps) {
       {approved && (
         <div className="content-actions">
           {props.canApprove && item.status === 'approved' ? (
-            <div className="cta">
+            <div className="action-row">
               <ReopenButton item={item} />
             </div>
           ) : (
@@ -177,15 +214,7 @@ function DraftActions({ item, regenerable, pillars, services, canApprove }: Cont
 
   return (
     <div className="content-actions">
-      <details className="content-edit">
-        <summary className="btn small">
-          <Pencil size={14} aria-hidden /> Editar
-        </summary>
-        {/* Remounted per saved version so the fields show what was saved. */}
-        <EditForm key={item.updatedAt} item={item} pillars={pillars} services={services} state={saveState} dispatch={save} pending={busy} />
-      </details>
-
-      <div className="cta">
+      <div className="action-row">
         {canApprove && <ApproveButton item={item} blockers={approvalBlockers(item)} />}
         {regenerable && (
           <button type="button" className="btn small" onClick={regenerate} disabled={busy}>
@@ -193,7 +222,14 @@ function DraftActions({ item, regenerable, pillars, services, canApprove }: Cont
             {regen && 'stage' in regen ? 'Regenerando…' : 'Regenerar'}
           </button>
         )}
-        <form id={`content-delete-${item.id}`} action={remove}>
+        <details className="content-edit">
+          <summary className="btn small">
+            <Pencil size={14} aria-hidden /> Editar
+          </summary>
+          {/* Remounted per saved version so the fields show what was saved. */}
+          <EditForm key={item.updatedAt} item={item} pillars={pillars} services={services} state={saveState} dispatch={save} pending={busy} />
+        </details>
+        <form id={`content-delete-${item.id}`} action={remove} className="action-end">
           <input type="hidden" name="content_id" value={item.id} />
           <button
             type="submit"

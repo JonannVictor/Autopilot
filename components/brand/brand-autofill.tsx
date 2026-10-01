@@ -7,6 +7,7 @@ import { ANALYSIS_NOTES_MAX, ANALYSIS_STAGES, type AnalysisStage } from '@/lib/b
 import type { BrandAnalysisField } from '@/lib/brand/analysis';
 import type { BrandSuggestion } from '@/lib/brand/extraction/schema';
 import { runAnalysis, type AnalysisValues } from './analysis-client';
+import { FlowSteps } from './flow-steps';
 import { SuggestionReview } from './suggestion-review';
 
 type Step =
@@ -117,21 +118,23 @@ export function BrandAutofill({ children }: { children: ReactNode }) {
 
 function ChoiceCard({ message, onAi, onManual }: { message?: string; onAi: () => void; onManual: () => void }) {
   return (
-    <section className="card autofill-card" aria-labelledby="autofill-title">
+    <section className="card ai-card feature" aria-labelledby="autofill-title">
       {message && (
         <div className="alert success" role="status">
           ✓ {message}
         </div>
       )}
-      <div className="autofill-head">
-        <span className="autofill-icon" aria-hidden>
+      <div className="ai-card-main">
+        <span className="ai-icon" aria-hidden>
           <Sparkles size={20} />
         </span>
-        <div>
-          <h2 id="autofill-title">✨ Preencher com IA</h2>
+        <div className="ai-card-body">
+          <h2 id="autofill-title">Preencher com IA</h2>
           <p className="hint">Deixe o Autopilot analisar sua empresa e preencher seu perfil automaticamente.</p>
+          <p className="hint">Você revisa cada sugestão, com a origem de cada informação, antes de qualquer coisa ser salva.</p>
         </div>
       </div>
+      <FlowSteps current={-1} />
       <div className="autofill-options">
         <button type="button" className="btn primary" onClick={onAi}>
           <Sparkles size={16} aria-hidden /> Preencher com IA
@@ -175,12 +178,13 @@ function InputCard({
   }
 
   return (
-    <section className="card autofill-card" aria-labelledby="autofill-input-title">
-      <div className="autofill-head">
-        <span className="autofill-icon" aria-hidden>
+    <section className="card ai-card feature" aria-labelledby="autofill-input-title">
+      <FlowSteps current={0} />
+      <div className="ai-card-main">
+        <span className="ai-icon" aria-hidden>
           <Sparkles size={20} />
         </span>
-        <div>
+        <div className="ai-card-body">
           <h2 id="autofill-input-title">Analisar minha empresa</h2>
           <p className="hint">
             Só o site é obrigatório. O Autopilot lê as páginas públicas e monta uma sugestão — nada é salvo antes da sua
@@ -246,12 +250,13 @@ function ProgressCard({ stage, website, onCancel }: { stage: AnalysisStage; webs
   }, []);
 
   return (
-    <section className="card autofill-card" aria-labelledby="autofill-progress-title" aria-busy="true">
-      <div className="autofill-head">
-        <span className="autofill-icon spinning" aria-hidden>
+    <section className="card ai-card feature" aria-labelledby="autofill-progress-title" aria-busy="true">
+      <FlowSteps current={1} />
+      <div className="ai-card-main">
+        <span className="ai-icon spinning" aria-hidden>
           <Loader2 size={20} />
         </span>
-        <div>
+        <div className="ai-card-body">
           <h2 id="autofill-progress-title">Analisando sua empresa…</h2>
           <p className="hint">
             Lendo <span className="mono">{website}</span>. Isso costuma levar menos de um minuto · {seconds}s
@@ -293,12 +298,12 @@ function ErrorCard({
   onManual: () => void;
 }) {
   return (
-    <section className="card autofill-card" role="alert" aria-labelledby="autofill-error-title">
-      <div className="autofill-head">
-        <span className="autofill-icon error" aria-hidden>
+    <section className="card ai-card feature" role="alert" aria-labelledby="autofill-error-title">
+      <div className="ai-card-main">
+        <span className="ai-icon error" aria-hidden>
           <AlertTriangle size={20} />
         </span>
-        <div>
+        <div className="ai-card-body">
           <h2 id="autofill-error-title">Não conseguimos analisar sua empresa.</h2>
           <p className="hint">{message}</p>
           <p className="hint">Nada foi alterado no seu Brand Brain.</p>
