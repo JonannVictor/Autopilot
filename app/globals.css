@@ -156,7 +156,7 @@ summary{cursor:pointer}
 
 /* -- Forms ------------------------------------------------------------------ */
 .form{max-width:760px}
-.field{display:grid;gap:6px;margin-bottom:16px;min-width:0}
+.field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-bottom:16px;min-width:0}
 .field label,.field-label{font-size:13px;font-weight:500;color:var(--text-2)}
 .field input,.field textarea,.field select,.calendar-filters select,.calendar-move input,.stepper input{width:100%;min-width:0;height:38px;padding:0 12px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--inset);color:var(--text);font-size:14px;transition:border-color .15s,box-shadow .15s,background .15s}
 .field textarea{height:auto;min-height:96px;padding:10px 12px;line-height:1.55;resize:vertical}
@@ -185,8 +185,10 @@ summary{cursor:pointer}
 
 /* List input (chips) */
 .chips{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
-.chip{display:inline-flex;align-items:center;gap:4px;height:28px;max-width:100%;padding:0 4px 0 10px;border:1px solid var(--accent-line);border-radius:999px;background:var(--accent-soft);color:#e9e4ff;font-size:13px}
-.chip>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:4px;min-height:28px;max-width:100%;padding:0 4px 0 10px;border:1px solid var(--accent-line);border-radius:14px;background:var(--accent-soft);color:#e9e4ff;font-size:13px}
+/* Long items (whole sentences) wrap inside the chip instead of widening the form. */
+.chip>span{min-width:0;padding:4px 0;line-height:1.4;overflow-wrap:anywhere}
+.chip-remove{flex-shrink:0}
 .chip-remove{display:inline-grid;place-items:center;width:22px;height:22px;border:0;border-radius:999px;background:transparent;color:var(--muted)}
 .chip-remove:hover{color:#fff;background:rgba(255,255,255,.08)}
 .chip-input{display:flex;gap:8px}
@@ -525,7 +527,7 @@ summary{cursor:pointer}
 .pillar-row .btn.icon{margin-bottom:10px}
 
 /* -- Content ---------------------------------------------------------------- */
-.content-queue{display:grid;gap:14px;min-width:0}
+.content-queue{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}
 .queue-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .queue-hint{margin-top:-4px}
 .content-batch{display:grid;gap:10px;margin-top:6px}
@@ -845,7 +847,7 @@ summary{cursor:pointer}
 
   .queue-toolbar{flex-direction:column;align-items:stretch}
   .queue-toolbar .segmented{display:flex}
-  .queue-toolbar .segmented-item{flex:1;justify-content:center}
+  .queue-toolbar .segmented-item{flex:1;justify-content:center;padding:0 8px}
   .content-card{padding:14px}
   .content-format-icon{display:none}
   .content-card-head{gap:8px}
@@ -901,7 +903,7 @@ summary{cursor:pointer}
 /* Touch screens of any size: comfortable targets. */
 @media (pointer:coarse){
   .nav a{height:42px}
-  .chip{height:32px}
+  .chip{min-height:32px;border-radius:16px}
   .chip-remove{width:28px;height:28px}
 }
 
