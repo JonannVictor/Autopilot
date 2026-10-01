@@ -86,19 +86,22 @@ export type ContentSnapshot = {
 
 const AI_EVENTS: readonly ContentEvent[] = ['generated', 'regenerated'];
 
+/** What the rules below read from a version (the /content list loads only this). */
+type VersionEvent = Pick<ContentVersion, 'version' | 'event' | 'changedFields'>;
+
 /** The last version the AI wrote (versions in any order), or null. */
-export function lastAIVersion(versions: ContentVersion[]): ContentVersion | null {
+export function lastAIVersion<T extends VersionEvent>(versions: T[]): T | null {
   return [...versions].sort((a, b) => b.version - a.version).find((version) => AI_EVENTS.includes(version.event)) ?? null;
 }
 
 /** Manual edits made after the AI last wrote the piece (content changed by people). */
-export function manualEditsSinceAI(versions: ContentVersion[]): ContentVersion[] {
+export function manualEditsSinceAI<T extends VersionEvent>(versions: T[]): T[] {
   const since = lastAIVersion(versions)?.version ?? 0;
   return versions.filter((version) => version.version > since && version.event === 'edited').sort((a, b) => a.version - b.version);
 }
 
 /** Fields people changed after the AI last wrote the piece, in the user's words. */
-export function manuallyChangedFields(versions: ContentVersion[]): string[] {
+export function manuallyChangedFields(versions: VersionEvent[]): string[] {
   const fields = new Set(manualEditsSinceAI(versions).flatMap((version) => version.changedFields));
   return Object.keys(FIELD_LABELS)
     .filter((field) => fields.has(field))

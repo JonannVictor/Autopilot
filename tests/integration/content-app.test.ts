@@ -8,7 +8,9 @@
 //   real. A real generation + regeneration (real model, costs a few cents) only
 //   runs with TEST_CONTENT_GENERATION=1 and an AI key in the app.
 // - /content Server Actions (edit, delete) are posted like a browser without
-//   JavaScript, including crafted requests a UI would never send.
+//   JavaScript, including crafted requests a UI would never send. The list
+//   mounts each editor on demand; the server renders it for the piece opened
+//   with /content?item=<id> (the no-JavaScript path), where the forms are read.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EMPTY_BRAND_PROFILE, updateBrandProfile } from '@/lib/brand/repository';
@@ -48,6 +50,9 @@ async function events(response: Response) {
     .split('\n')
     .map((line) => JSON.parse(line) as { type: string; stage?: string; message?: string; created?: number; planned?: number; warnings?: string[] });
 }
+
+/** /content with one piece opened: its editor and dialogs are rendered by the server. */
+const opened = (contentId: string) => `/content?item=${contentId}`;
 
 function editFields(contentId: string, overrides: FormFields = {}): FormFields {
   return {
@@ -254,26 +259,30 @@ describe.skipIf(!appConfigured)('App: Settings and Content Engine over HTTP', ()
     it('shows the drafts with format, pillar and actions to the organization only', async () => {
       const html = await (await appFetch('/content', { jar: jarA })).text();
       expect(html).toContain('Rascunho da Org A para editar');
-      expect(html).toContain(`content-edit-${draftA}`);
       expect(html).toContain(`content-delete-${draftA}`);
       expect(html).toMatch(/Pilar: (<!-- -->)?Educação/);
       expect(html).toMatch(/class="format-badge post"[^>]*>Post</);
       expect(html).toContain('CICLO DA ESTRATÉGIA ATIVA');
       expect(html).not.toContain('Rascunho secreto da Org B');
+      // The list carries no editor: it is mounted when opened, or rendered for the piece opened from the URL.
+      expect(html).toContain(`href="${opened(draftA)}#content-${draftA}"`);
+      expect(html).not.toMatch(/<form[^>]*id="content-edit-/);
+      expect(await (await appFetch(opened(draftA), { jar: jarA })).text()).toMatch(new RegExp(`<form[^>]*id="content-edit-${draftA}"`));
+      expect(await (await appFetch(opened(draftB), { jar: jarA })).text()).not.toContain(`content-edit-${draftB}`);
     });
 
     it('validates edits on the server and saves nothing when invalid', async () => {
-      const empty = await submitForm('/content', jarA, editFields(draftA, { title: '', caption: '' }), `content-edit-${draftA}`);
+      const empty = await submitForm(opened(draftA), jarA, editFields(draftA, { title: '', caption: '' }), `content-edit-${draftA}`);
       const text = await empty.text();
       expect(text).toContain('Informe o título ou gancho.');
       expect(text).toContain('Informe a legenda.');
-      const pillar = await submitForm('/content', jarA, editFields(draftA, { pillar: 'Pilar inventado' }), `content-edit-${draftA}`);
+      const pillar = await submitForm(opened(draftA), jarA, editFields(draftA, { pillar: 'Pilar inventado' }), `content-edit-${draftA}`);
       expect(await pillar.text()).toContain('Escolha um pilar da estratégia.');
       expect((await getContentItem(a.client, orgA.id, draftA))?.title).toBe('Rascunho da Org A para editar');
     });
 
     it('saves an edited draft', async () => {
-      const response = await submitForm('/content', jarA, editFields(draftA), `content-edit-${draftA}`);
+      const response = await submitForm(opened(draftA), jarA, editFields(draftA), `content-edit-${draftA}`);
       expect(await response.text()).toContain('Rascunho salvo.');
       const saved = await getContentItem(a.client, orgA.id, draftA);
       expect(saved).toMatchObject({
@@ -294,8 +303,8 @@ describe.skipIf(!appConfigured)('App: Settings and Content Engine over HTTP', ()
     });
 
     it("cannot edit nor delete B's draft through A's organization", async () => {
-      const hidden = (await readFormFields('/content', jarA, `content-edit-${draftA}`)).filter(([name]) => name !== 'content_id');
-      const edit = await postForm('/content', jarA, hidden, editFields(draftB, { title: 'Invadido' }));
+      const hidden = (await readFormFields(opened(draftA), jarA, `content-edit-${draftA}`)).filter(([name]) => name !== 'content_id');
+      const edit = await postForm(opened(draftA), jarA, hidden, editFields(draftB, { title: 'Invadido' }));
       expect(await edit.text()).toContain('Este conteúdo não é mais um rascunho desta organização');
       const deleteHidden = (await readFormFields('/content', jarA, `content-delete-${draftA}`)).filter(([name]) => name !== 'content_id');
       await postForm('/content', jarA, deleteHidden, { content_id: draftB });
@@ -305,15 +314,16 @@ describe.skipIf(!appConfigured)('App: Settings and Content Engine over HTTP', ()
     it('a member edits drafts of the organization, but not approved content', async () => {
       const html = await (await appFetch('/content', { jar: jarAinB })).text();
       expect(html).toContain('Rascunho secreto da Org B');
-      expect(html).toContain(`content-edit-${draftB}`);
-      expect(html).not.toContain(`content-edit-${approvedB}`);
+      expect(html).toContain(`href="${opened(draftB)}#content-${draftB}"`);
+      expect(await (await appFetch(opened(draftB), { jar: jarAinB })).text()).toContain(`content-edit-${draftB}`);
+      expect(await (await appFetch(opened(approvedB), { jar: jarAinB })).text()).not.toContain(`content-edit-${approvedB}`);
 
-      const response = await submitForm('/content', jarAinB, editFields(draftB, { title: 'Revisado pelo membro' }), `content-edit-${draftB}`);
+      const response = await submitForm(opened(draftB), jarAinB, editFields(draftB, { title: 'Revisado pelo membro' }), `content-edit-${draftB}`);
       expect(await response.text()).toContain('Rascunho salvo.');
       expect((await getContentItem(b.client, orgB.id, draftB))?.title).toBe('Revisado pelo membro');
 
-      const hidden = (await readFormFields('/content', jarAinB, `content-edit-${draftB}`)).filter(([name]) => name !== 'content_id');
-      const approved = await postForm('/content', jarAinB, hidden, editFields(approvedB, { title: 'Membro mexendo no aprovado' }));
+      const hidden = (await readFormFields(opened(draftB), jarAinB, `content-edit-${draftB}`)).filter(([name]) => name !== 'content_id');
+      const approved = await postForm(opened(draftB), jarAinB, hidden, editFields(approvedB, { title: 'Membro mexendo no aprovado' }));
       expect(await approved.text()).toContain('Este conteúdo não é mais um rascunho desta organização');
       expect((await getContentItem(b.client, orgB.id, approvedB))?.title).toBe('Aprovado da Org B');
     });

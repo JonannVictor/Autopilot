@@ -570,6 +570,7 @@ summary{cursor:pointer}
 .content-history>summary:hover{color:var(--text-2)}
 .content-history[open]>summary{margin-bottom:10px}
 .history-list{list-style:none;margin:0;padding:0 0 0 12px;border-left:2px solid var(--line);display:grid;gap:8px}
+.history-skeleton{height:34px;border-radius:var(--r-sm)}
 .history-item{display:grid;gap:2px;font-size:13px}
 .history-event{font-weight:600;color:var(--text-2)}
 .history-item.event-approved .history-event{color:var(--success)}

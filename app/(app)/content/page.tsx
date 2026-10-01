@@ -1,19 +1,17 @@
 import { CalendarDays, CheckCircle2, Layers, ListChecks } from 'lucide-react';
 import Link from 'next/link';
-import { ContentCard } from '@/components/content/content-card';
+import { z } from 'zod';
+import { ContentCard, type CardItem } from '@/components/content/content-card';
 import { ContentGenerator, type ContentGeneratorProps } from '@/components/content/content-generator';
 import { formatDay } from '@/components/strategy/strategy-view';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PageHeader } from '@/components/ui/page-header';
 import { FORMAT_ICONS, PillarExecution } from '@/components/ui/visuals';
-import { listServices } from '@/lib/brand/repository';
-import type { Service } from '@/lib/brand/types';
 import { CONTENT_FORMAT_LABELS, CONTENT_FORMATS, FORMAT_FREQUENCY_KEY } from '@/lib/content/constants';
-import { cycleItems, planNextBatch } from '@/lib/content/engine';
+import { planNextBatch } from '@/lib/content/engine';
 import { CONTENT_ERROR_MESSAGES } from '@/lib/content/errors';
-import { loadContentInputs, type LoadedContentInputs } from '@/lib/content/inputs';
-import { listContentItems, listContentVersions, loadPeopleNames, loadVersionSnapshots } from '@/lib/content/repository';
-import { isApproved, lastAIVersion, manualEditsSinceAI, type ContentSnapshot, type ContentVersion } from '@/lib/content/review';
+import { loadContentPage, type ContentPageData } from '@/lib/content/page-data';
+import { isApproved } from '@/lib/content/review';
 import type { ContentHistoryEntry, ContentItem } from '@/lib/content/types';
 import { requireCurrentOrganization } from '@/lib/organization/current';
 import { canApproveContent, canWorkOnContentDrafts } from '@/lib/organization/roles';
@@ -62,34 +60,15 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
   const { organization, role } = await requireCurrentOrganization();
   const canWork = canWorkOnContentDrafts(role);
   const canApprove = canApproveContent(role);
-  const rawTab = (await searchParams).status;
-  const tab: ReviewTab = REVIEW_TABS.find((candidate) => candidate.key === rawTab)?.key ?? 'all';
+  const params = await searchParams;
+  const tab: ReviewTab = REVIEW_TABS.find((candidate) => candidate.key === params.status)?.key ?? 'all';
+  // One piece opened from the URL: its editor, dialogs and history come rendered by the server.
+  const focusId = z.uuid().safeParse(params.item).data ?? null;
   const supabase = await createClient();
 
-  let inputs: LoadedContentInputs;
-  let items: ContentItem[];
-  let services: Service[];
-  let versions: Map<string, ContentVersion[]>;
-  let people: Record<string, string>;
-  let aiSnapshots: Map<string, ContentSnapshot>;
+  let data: ContentPageData;
   try {
-    [inputs, items, services, versions] = await Promise.all([
-      loadContentInputs(supabase, organization.id),
-      listContentItems(supabase, organization.id),
-      listServices(supabase, organization.id),
-      listContentVersions(supabase, organization.id),
-    ]);
-    // What the AI wrote, for pieces people changed afterwards.
-    const aiVersionIds = [...versions.values()].filter((list) => manualEditsSinceAI(list).length > 0).map((list) => lastAIVersion(list)?.id ?? '');
-    const peopleIds = [...items.map((item) => item.approvedBy), ...[...versions.values()].flat().map((version) => version.createdBy)].filter(
-      (id): id is string => Boolean(id),
-    );
-    const [snapshots, names] = await Promise.all([
-      loadVersionSnapshots(supabase, organization.id, aiVersionIds.filter(Boolean)),
-      loadPeopleNames(supabase, peopleIds),
-    ]);
-    aiSnapshots = snapshots;
-    people = Object.fromEntries(names);
+    data = await loadContentPage(supabase, organization, { focusId });
   } catch (error) {
     console.error('[content] load failed', error);
     return (
@@ -102,13 +81,12 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
     );
   }
 
-  const strategy = inputs.ok ? inputs.strategy : null;
-  const context = inputs.ok || inputs.reason === 'no_strategy' ? inputs.context : null;
-  const readiness = context ? strategyReadiness(context) : null;
-  const plan = inputs.ok ? planNextBatch(inputs, new Date()) : null;
+  const { context, strategy, cycle, items, services } = data;
+  const readiness = strategyReadiness(context);
+  const plan = strategy ? planNextBatch({ context, strategy, history: cycle }, new Date()) : null;
 
   let blocked: ContentGeneratorProps['blocked'] = null;
-  if (readiness && !readiness.ready) blocked = { code: 'incomplete_brand', message: CONTENT_ERROR_MESSAGES.incomplete_brand };
+  if (!readiness.ready) blocked = { code: 'incomplete_brand', message: CONTENT_ERROR_MESSAGES.incomplete_brand };
   else if (!strategy) blocked = { code: 'no_strategy', message: CONTENT_ERROR_MESSAGES.no_strategy };
   else if (!plan) blocked = { code: 'cycle_complete', message: CONTENT_ERROR_MESSAGES.cycle_complete };
 
@@ -116,8 +94,10 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
   const next = plan ? { start: plan.window.start, end: plan.window.end, posts: count('post'), stories: count('story'), reels: count('reel') } : null;
 
   const serviceNames = new Map(services.map((service) => [service.id, service.name]));
+  // Shared by every card (sent once to the browser); a card only adds its own inactive service.
   const activeServices = services.filter((service) => service.active).map(({ id, name }) => ({ id, name }));
   const strategyPillars = strategy?.pillars.map((pillar) => pillar.name) ?? [];
+  const focusHref = (id: string) => `/content?${tab === 'all' ? '' : `status=${tab}&`}item=${id}#content-${id}`;
   const counts: Record<ReviewTab, number> = {
     all: items.length,
     review: items.filter((item) => inTab(item, 'review')).length,
@@ -130,9 +110,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
       <Header />
 
       <div className="page-stack content-page">
-        {strategy && inputs.ok && (
-          <CycleSummary strategy={strategy} frequency={inputs.context.settings.postingFrequency} cycle={cycleItems(inputs.history, strategy.id)} />
-        )}
+        {strategy && <CycleSummary strategy={strategy} frequency={context.settings.postingFrequency} cycle={cycle} />}
 
         {canWork && <ContentGenerator blocked={blocked} next={next} />}
 
@@ -199,25 +177,26 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
                   <div className="content-list">
                     {batch.items.map((item) => {
                       const editable = canWork && item.status === 'draft';
-                      const pillars = [...new Set([...strategyPillars, ...(item.pillar ? [item.pillar] : [])])];
-                      const cardServices = [...activeServices];
-                      if (item.serviceId && !cardServices.some((service) => service.id === item.serviceId)) {
-                        cardServices.push({ id: item.serviceId, name: `${serviceNames.get(item.serviceId) ?? 'Serviço'} (inativo)` });
-                      }
+                      const ownService =
+                        item.serviceId && !activeServices.some((service) => service.id === item.serviceId)
+                          ? { id: item.serviceId, name: `${serviceNames.get(item.serviceId) ?? 'Serviço'} (inativo)` }
+                          : null;
                       return (
                         <ContentCard
                           key={item.id}
-                          item={item}
+                          item={toCardItem(item)}
                           serviceName={item.serviceId ? (serviceNames.get(item.serviceId) ?? null) : null}
                           pillarIndex={item.pillar ? strategyPillars.indexOf(item.pillar) : -1}
                           editable={editable}
                           regenerable={editable && Boolean(strategy) && item.strategyId === strategy?.id && strategyPillars.includes(item.pillar ?? '')}
-                          pillars={pillars}
-                          services={cardServices}
+                          pillars={strategyPillars}
+                          services={activeServices}
+                          ownService={ownService}
                           canApprove={canApprove}
-                          versions={versions.get(item.id) ?? []}
-                          people={people}
-                          aiSnapshot={aiSnapshots.get(lastAIVersion(versions.get(item.id) ?? [])?.id ?? '') ?? null}
+                          history={data.versions.get(item.id)}
+                          approverName={item.approvedBy ? (data.approvers[item.approvedBy] ?? null) : null}
+                          expanded={item.id === focusId ? data.focus : null}
+                          focusHref={focusHref(item.id)}
                         />
                       );
                     })}
@@ -240,6 +219,14 @@ function Header() {
       description="Produza, revise e aprove o plano de conteúdo da estratégia ativa. Nada é publicado automaticamente."
     />
   );
+}
+
+/** Only what the card shows or edits goes to the browser. */
+function toCardItem(item: ContentItem): CardItem {
+  const { id, format, status, plannedDate, title, concept, topic, objective, pillar, serviceId, script, caption, cta, visualBrief, approvedAt, updatedAt } =
+    item;
+  const warnings = item.generation?.warnings ?? [];
+  return { id, format, status, plannedDate, title, concept, topic, objective, pillar, serviceId, script, caption, cta, visualBrief, approvedAt, updatedAt, warnings };
 }
 
 function batchLabel(batch: Batch): string {

@@ -15,7 +15,7 @@ import type { Database, Json, Tables } from '@/types/database';
 import { CONTENT_OBJECTIVES, HISTORY_LIMITS, type ContentObjective } from './constants';
 import { contentHash } from './dedupe';
 import type { WrittenContent, WrittenDraft } from './engine';
-import { CONTENT_EVENTS, type ContentSnapshot, type ContentVersion } from './review';
+import { CONTENT_EVENTS, lastAIVersion, manualEditsSinceAI, manuallyChangedFields, type ContentSnapshot, type ContentVersion } from './review';
 import type { ContentDraftEdit, ContentGeneration, ContentHistoryEntry, ContentItem } from './types';
 
 type Client = SupabaseClient<Database>;
@@ -174,6 +174,38 @@ export async function listContentItems(client: Client, organizationId: string, {
     .limit(limit);
   if (error) throw error;
   return (data ?? []).map(toContentItem);
+}
+
+const REVIEW_COLUMNS = `${COLUMNS}, approver:profiles!content_items_approved_by_fkey(name)` as const;
+
+/** What the /content list needs, in one read. */
+export type ContentReviewList = {
+  /** Same items, in the same order, as listContentItems(). */
+  items: ContentItem[];
+  /** Display names of the approvers, by user id (profiles visible to the user: RLS). */
+  approvers: Record<string, string>;
+  /**
+   * Every item as engine history, newest first: the same entries
+   * loadContentHistory() finds for a strategy's cycle. Null when `limit` cut
+   * the list (the caller then reads the history with loadContentHistory()).
+   */
+  history: ContentHistoryEntry[] | null;
+};
+
+export async function listContentForReview(client: Client, organizationId: string, { limit = 200 } = {}): Promise<ContentReviewList> {
+  const { data, error } = await client
+    .from('content_items')
+    .select(REVIEW_COLUMNS)
+    .eq('organization_id', organizationId)
+    .order('planned_date', { ascending: true, nullsFirst: false })
+    .order('created_at', { ascending: true })
+    .limit(limit);
+  if (error) throw error;
+  const rows = data ?? [];
+  const approvers: Record<string, string> = {};
+  for (const row of rows) if (row.approved_by && row.approver?.name) approvers[row.approved_by] = row.approver.name;
+  const history = rows.length < limit ? [...rows].sort((a, b) => b.created_at.localeCompare(a.created_at)).map(toHistoryEntry) : null;
+  return { items: rows.map(toContentItem), approvers, history };
 }
 
 /**
@@ -409,10 +441,40 @@ export async function reopenContent(client: Client, organizationId: string, cont
 // History (content_item_versions: read-only for users, written by a trigger)
 // -----------------------------------------------------------------------------
 
-const VERSION_COLUMNS = 'id, content_id, version, event, status, changed_fields, created_by, created_at';
+const VERSION_COLUMNS = 'id, content_id, version, event, status, changed_fields, created_by, created_at' as const;
 
 function contentEvent(value: string): ContentVersion['event'] {
   return CONTENT_EVENTS.find((event) => event === value) ?? 'edited';
+}
+
+type VersionRow = Pick<
+  Tables<'content_item_versions'>,
+  'id' | 'content_id' | 'version' | 'event' | 'status' | 'changed_fields' | 'created_by' | 'created_at'
+>;
+
+function toContentVersion(row: VersionRow): ContentVersion {
+  return {
+    id: row.id,
+    contentId: row.content_id,
+    version: row.version,
+    event: contentEvent(row.event),
+    status: row.status as ContentStatus,
+    changedFields: row.changed_fields,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+  };
+}
+
+function toSnapshot(value: Json): ContentSnapshot {
+  const snapshot = isRecord(value) ? value : {};
+  return {
+    title: text(snapshot.title),
+    topic: textOrNull(snapshot.topic),
+    concept: textOrNull(snapshot.concept),
+    caption: textOrNull(snapshot.caption),
+    script: textOrNull(snapshot.script),
+    cta: textOrNull(snapshot.cta),
+  };
 }
 
 /** The organization's recent history, grouped by content (oldest version first). */
@@ -427,16 +489,7 @@ export async function listContentVersions(client: Client, organizationId: string
   const byContent = new Map<string, ContentVersion[]>();
   for (const row of data ?? []) {
     const versions = byContent.get(row.content_id) ?? [];
-    versions.push({
-      id: row.id,
-      contentId: row.content_id,
-      version: row.version,
-      event: contentEvent(row.event),
-      status: row.status as ContentStatus,
-      changedFields: row.changed_fields,
-      createdBy: row.created_by,
-      createdAt: row.created_at,
-    });
+    versions.push(toContentVersion(row));
     byContent.set(row.content_id, versions);
   }
   for (const versions of byContent.values()) versions.sort((a, b) => a.version - b.version);
@@ -449,27 +502,63 @@ export async function loadVersionSnapshots(client: Client, organizationId: strin
   if (versionIds.length === 0) return snapshots;
   const { data, error } = await client.from('content_item_versions').select('id, snapshot').eq('organization_id', organizationId).in('id', versionIds);
   if (error) throw error;
-  for (const row of data ?? []) {
-    const snapshot = isRecord(row.snapshot) ? row.snapshot : {};
-    snapshots.set(row.id, {
-      title: text(snapshot.title),
-      topic: textOrNull(snapshot.topic),
-      concept: textOrNull(snapshot.concept),
-      caption: textOrNull(snapshot.caption),
-      script: textOrNull(snapshot.script),
-      cta: textOrNull(snapshot.cta),
-    });
-  }
+  for (const row of data ?? []) snapshots.set(row.id, toSnapshot(row.snapshot));
   return snapshots;
 }
 
-/** Display names of teammates (profiles are visible to people who share an organization). */
-export async function loadPeopleNames(client: Client, userIds: string[]): Promise<Map<string, string>> {
-  const ids = [...new Set(userIds)];
-  const names = new Map<string, string>();
-  if (ids.length === 0) return names;
-  const { data, error } = await client.from('profiles').select('id, name').in('id', ids);
+/** What the /content list shows of a piece's history: its size and what people changed after the AI. */
+export type ContentVersionSummary = { count: number; manualFields: string[] };
+
+/**
+ * The organization's recent history (same rows as listContentVersions()),
+ * reduced per content to what the list shows. The history itself is read on
+ * demand, per piece, with loadContentItemHistory().
+ */
+export async function summarizeContentVersions(
+  client: Client,
+  organizationId: string,
+  { limit = 2000 } = {},
+): Promise<Map<string, ContentVersionSummary>> {
+  const { data, error } = await client
+    .from('content_item_versions')
+    .select('content_id, version, event, changed_fields')
+    .eq('organization_id', organizationId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
   if (error) throw error;
-  for (const row of data ?? []) if (row.name) names.set(row.id, row.name);
-  return names;
+  const byContent = new Map<string, Pick<ContentVersion, 'version' | 'event' | 'changedFields'>[]>();
+  for (const row of data ?? []) {
+    const versions = byContent.get(row.content_id) ?? [];
+    versions.push({ version: row.version, event: contentEvent(row.event), changedFields: row.changed_fields });
+    byContent.set(row.content_id, versions);
+  }
+  return new Map([...byContent].map(([id, versions]) => [id, { count: versions.length, manualFields: manuallyChangedFields(versions) }]));
+}
+
+/** One piece's history, as its card shows it when opened. */
+export type ContentItemHistory = {
+  /** Oldest first. */
+  versions: ContentVersion[];
+  /** Display names of the people in it, by user id (profiles visible to the user: RLS). */
+  people: Record<string, string>;
+  /** The text the AI last wrote, when people changed it afterwards. */
+  aiSnapshot: ContentSnapshot | null;
+};
+
+/** The history of one piece of the organization, in one read (empty for content the user cannot see). */
+export async function loadContentItemHistory(client: Client, organizationId: string, contentId: string): Promise<ContentItemHistory> {
+  const { data, error } = await client
+    .from('content_item_versions')
+    .select(`${VERSION_COLUMNS}, snapshot, author:profiles!content_item_versions_created_by_fkey(name)`)
+    .eq('organization_id', organizationId)
+    .eq('content_id', contentId)
+    .order('version', { ascending: true });
+  if (error) throw error;
+  const rows = data ?? [];
+  const versions = rows.map(toContentVersion);
+  const people: Record<string, string> = {};
+  for (const row of rows) if (row.created_by && row.author?.name) people[row.created_by] = row.author.name;
+  const ai = manualEditsSinceAI(versions).length > 0 ? lastAIVersion(versions) : null;
+  const aiRow = ai ? rows.find((row) => row.id === ai.id) : undefined;
+  return { versions, people, aiSnapshot: aiRow ? toSnapshot(aiRow.snapshot) : null };
 }
