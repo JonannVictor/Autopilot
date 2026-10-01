@@ -3,11 +3,14 @@
 
 type AuthErrorLike = { code?: string | null; status?: number | null; message?: string } | null | undefined;
 
+export const ACCOUNT_EXISTS_MESSAGE =
+  'Já existe uma conta com esse email. Entre com sua senha ou use “Esqueci minha senha” na tela de login.';
+
 const MESSAGES: Record<string, string> = {
   invalid_credentials: 'Email ou senha incorretos.',
   email_not_confirmed: 'Confirme seu email antes de entrar. Verifique sua caixa de entrada.',
-  user_already_exists: 'Não foi possível criar a conta com esse email.',
-  email_exists: 'Não foi possível criar a conta com esse email.',
+  user_already_exists: ACCOUNT_EXISTS_MESSAGE,
+  email_exists: ACCOUNT_EXISTS_MESSAGE,
   weak_password: 'Senha fraca. Use uma senha mais longa e difícil de adivinhar.',
   same_password: 'A nova senha precisa ser diferente da atual.',
   over_email_send_rate_limit: 'Muitos emails enviados em pouco tempo. Aguarde alguns minutos e tente de novo.',

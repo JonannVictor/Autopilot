@@ -111,6 +111,8 @@ Fluxo: **cadastro → confirmação de email → login → sessão → organiza�
 - **Recuperação de senha:** `/forgot-password` → email do Supabase → `/auth/callback?next=/reset-password`
   → nova senha. A resposta não revela se o email tem conta. Trocar a senha encerra as outras sessões
   do usuário (comportamento do Supabase, validado).
+- **Email já cadastrado:** o cadastro avisa que a conta já existe (decisão de produto; o Supabase não
+  envia email nesse caso). Conta ainda não confirmada recebe o link de confirmação de novo.
 - **Profile:** criado pelo trigger `on_auth_user_created` com o nome informado no cadastro.
 
 ### Organização atual

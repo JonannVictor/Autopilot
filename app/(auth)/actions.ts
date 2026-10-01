@@ -1,7 +1,7 @@
 'use server';
 
 import { redirect } from 'next/navigation';
-import { authErrorMessage } from '@/lib/auth/errors';
+import { ACCOUNT_EXISTS_MESSAGE, authErrorMessage } from '@/lib/auth/errors';
 import type { FormState } from '@/lib/auth/form-state';
 import { safeNextPath } from '@/lib/auth/redirect';
 import { requireUser } from '@/lib/auth/session';
@@ -63,7 +63,13 @@ export async function signUp(_prev: FormState<'name' | 'email' | 'password'>, fo
   // Email confirmation disabled: the user is already signed in.
   if (data.session) redirect('/onboarding');
 
-  // Same message whether or not the email was already registered (no account enumeration).
+  // A confirmed account with this email comes back as a user without identities and no email
+  // is sent. Product decision: say so, instead of pretending a link was sent.
+  // (An unconfirmed account keeps identities and gets the confirmation email again.)
+  if (data.user && data.user.identities?.length === 0) {
+    return { error: ACCOUNT_EXISTS_MESSAGE, values: { name, email } };
+  }
+
   return {
     message: `Enviamos um link de confirmação para ${email}. Abra o email para ativar sua conta.`,
   };
