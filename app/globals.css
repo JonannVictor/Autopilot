@@ -170,7 +170,13 @@ summary{cursor:pointer}
 .form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 16px}
 .form-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .plain{border:0;padding:0;margin:0;min-width:0;display:grid;gap:16px}
-.plain:disabled input,.plain:disabled textarea{opacity:.75;cursor:default}
+/* Read-only forms (members): values stay readable, editing controls go away. */
+.plain:disabled :is(input,textarea){opacity:1;background:transparent;border-color:var(--line);cursor:default}
+.plain:disabled textarea{resize:none}
+.plain:disabled ::placeholder{color:transparent}
+.plain:disabled :is(.chip-remove,.chip-input,.suggestions,.color-row .btn.icon),.plain:disabled .field:has(.color-list)>div:has(>.btn){display:none}
+.plain:disabled .chip{padding-right:10px}
+.plain:disabled .color-row{grid-template-columns:44px 110px minmax(0,1fr)}
 .checkbox{display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:12px}
 .checkbox input{accent-color:var(--accent);width:16px;height:16px}
 .brand-form{display:grid;gap:16px;min-width:0}
@@ -747,6 +753,7 @@ summary{cursor:pointer}
 /* Below 1024px: top bar + drawer instead of the sidebar. */
 @media (max-width:1023px){
   .app{display:block}
+  html{scroll-padding-top:calc(var(--topbar-h) + 12px)}
   .sidebar{display:none}
   .topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:12px;height:var(--topbar-h);padding:0 8px 0 16px;border-bottom:1px solid var(--line);background:var(--bg-elevated)}
   .topbar-org{flex:1;min-width:0;padding-left:12px;border-left:1px solid var(--line);font-size:13px;font-weight:500;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -777,6 +784,8 @@ summary{cursor:pointer}
   .bottom-nav a.active{color:var(--text)}
   .bottom-nav a.active svg{color:var(--accent2)}
   .save-bar{bottom:calc(var(--bottomnav-h) + var(--safe-bottom) + 8px)}
+  /* Focus and in-page jumps stop clear of the tab bar and the sticky save bar. */
+  html{scroll-padding-bottom:calc(var(--bottomnav-h) + var(--safe-bottom) + 72px)}
 
   .main{padding:20px 16px 40px}
   .title{font-size:24px}
@@ -817,11 +826,15 @@ summary{cursor:pointer}
   .value-choice-arrow{transform:rotate(90deg);height:16px}
   .color-row{grid-template-columns:44px minmax(0,1fr) 44px}
   .color-row input[name=color_name]{grid-column:1/-1;grid-row:2}
+  .plain:disabled .color-row{grid-template-columns:44px minmax(0,1fr)}
   .logo-field{grid-template-columns:minmax(0,1fr)}
   .logo-preview{margin-top:0}
-  .save-bar{flex-direction:column;align-items:stretch;padding:12px}
-  .save-actions{justify-content:stretch}
-  .save-actions .btn{flex:1}
+  .save-bar{gap:10px;padding:10px 12px}
+  .save-status{flex:1;font-size:12.5px}
+  /* Several actions: at the end of the form, not over it (with the tab bar it would cover a third of the screen). */
+  .save-bar:has(.save-actions>:nth-child(2)){position:static;flex-direction:column;align-items:stretch;box-shadow:none}
+  .save-bar:has(.save-actions>:nth-child(2)) .save-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .save-bar:has(.save-actions>:nth-child(2)) .save-actions .btn.primary{grid-column:1/-1;order:-1}
 
   .strategy-objective{font-size:20px}
   .plan-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
@@ -843,6 +856,7 @@ summary{cursor:pointer}
 
   .settings-section-body .frequency-row{grid-template-columns:32px minmax(0,1fr);row-gap:10px}
   .frequency-row .stepper{grid-column:1/-1;justify-content:flex-end}
+  .settings-section-body .frequency-list.readonly .frequency-row{grid-template-columns:32px minmax(0,1fr) auto}
   .stepper input{width:64px}
   .info-list{grid-template-columns:minmax(0,1fr)}
 
