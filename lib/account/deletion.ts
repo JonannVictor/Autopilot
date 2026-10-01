@@ -1,11 +1,15 @@
-// Account deletion rules. There is no delete-account screen yet; any future
-// flow (UI, API, admin job) must go through assertAccountCanBeDeleted() first.
+// Account deletion rules.
 //
 // Rule: an organization can never be left without an owner. A user who is the
 // only owner of an organization must transfer ownership or delete that
 // organization before the account can be deleted. The database enforces the
 // same rule (trigger on auth.users, migration 0009); this layer exists to fail
 // early with a clear message listing what the user has to resolve.
+//
+// The delete-account flow in /settings (deleteAccount below) resolves it by
+// deleting, as the user, every organization they solely own (with everything
+// in it), then the auth user. Memberships in other organizations go away with
+// the profile (cascade); created_by/approved_by references become null.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/types/database';
@@ -55,4 +59,28 @@ export async function getSoleOwnedOrganizations(
 export async function assertAccountCanBeDeleted(client: Client, userId: string): Promise<void> {
   const blocking = await getSoleOwnedOrganizations(client, userId);
   if (blocking.length > 0) throw new SoleOwnerError(blocking);
+}
+
+/**
+ * Permanently deletes the account of `userId`:
+ * 1. as the user (RLS: only owners delete an organization), every organization
+ *    they solely own, which cascades to all of its data;
+ * 2. checks nothing is left (assertAccountCanBeDeleted);
+ * 3. with the admin client, the auth user (sessions and profile go with it).
+ *
+ * Not atomic: if step 3 fails the organizations are already gone, and running
+ * it again finishes the job. Callers must verify the user's identity first.
+ */
+export async function deleteAccount(client: Client, admin: Client, userId: string): Promise<void> {
+  for (const organization of await getSoleOwnedOrganizations(client, userId)) {
+    const { data, error } = await client.from('organizations').delete().eq('id', organization.id).select('id');
+    if (error) throw error;
+    // RLS filters instead of failing: no row back means it was not deleted.
+    if (!data?.length) throw new Error(`organization ${organization.id} was not deleted`);
+  }
+
+  await assertAccountCanBeDeleted(client, userId);
+
+  const { error } = await admin.auth.admin.deleteUser(userId);
+  if (error) throw error;
 }

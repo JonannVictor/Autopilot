@@ -6,12 +6,17 @@ import { signIn } from '@/app/(auth)/actions';
 import { initialFormState } from '@/lib/auth/form-state';
 import { Field, FormAlert } from './form-parts';
 
-export function LoginForm({ next, notice }: { next: string; notice?: string }) {
+export function LoginForm({ next, notice, success }: { next: string; notice?: string; success?: string }) {
   const [state, action, pending] = useActionState(signIn, initialFormState);
 
   return (
     <form action={action} noValidate>
       {notice && !state.error && <div className="alert error">{notice}</div>}
+      {success && !notice && !state.error && (
+        <div className="alert success" role="status">
+          {success}
+        </div>
+      )}
       <FormAlert state={state} />
       <input type="hidden" name="next" value={next} />
       <Field

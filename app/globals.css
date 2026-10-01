@@ -142,6 +142,8 @@ summary{cursor:pointer}
 .btn.danger{background:transparent;border-color:var(--danger-line);color:var(--danger)}
 .btn.danger:hover{background:var(--danger-soft);border-color:var(--danger)}
 .btn.ghost.danger{border-color:transparent}
+.btn.danger-solid{background:#dc2626;border-color:transparent;color:#fff}
+.btn.danger-solid:hover{background:#b91c1c}
 .btn.small{height:30px;padding:0 10px;font-size:13px;gap:6px;border-radius:7px}
 .btn.icon{width:36px;padding:0}
 .btn.small.icon{width:30px}

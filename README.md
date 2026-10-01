@@ -128,9 +128,13 @@ membro daquela organização. Sem organização, o usuário vai para `/onboardin
 - **Owner único:** um usuário que é o único owner de uma organização **não pode ser excluído**.
   O trigger em `auth.users` bloqueia a exclusão (inclusive pelo painel), e a camada de serviço
   (`lib/account/deletion.ts` → `assertAccountCanBeDeleted`) lista o que precisa ser resolvido
-  antes. O futuro fluxo de exclusão de conta deve: (1) chamar `assertAccountCanBeDeleted`;
-  (2) exigir transferência de posse ou exclusão de cada organização listada; (3) excluir o usuário
-  pelo backend, revogando as sessões antes.
+  antes.
+- **Excluir conta** (`/settings` → Excluir conta, `deleteAccountAction`): pede a senha atual
+  (conferida com um client descartável, sem mexer na sessão do navegador); exclui, como o usuário
+  (RLS de owner), cada organização da qual ele é o único owner, com todos os dados em cascata;
+  confere `assertAccountCanBeDeleted`; exclui o usuário com o client admin (`SUPABASE_SECRET_KEY`)
+  e limpa os cookies. Participações em organizações de outros donos somem com o profile.
+  Não é atômico: se a última etapa falhar, repetir a ação conclui a exclusão.
 
 ### Configuração manual no Supabase (painel)
 Não é possível alterar pela integração usada no desenvolvimento; configure em

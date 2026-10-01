@@ -1,9 +1,11 @@
 import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { SignOutButton } from '@/components/auth/sign-out-button';
+import { DeleteAccount } from '@/components/settings/delete-account';
 import { FrequencyForm } from '@/components/settings/frequency-form';
 import { PageHeader } from '@/components/ui/page-header';
 import { FORMAT_ICONS } from '@/components/ui/visuals';
+import { getSoleOwnedOrganizations } from '@/lib/account/deletion';
 import { requireCurrentOrganization } from '@/lib/organization/current';
 import { canEditBrand, canManageSettings, ROLE_LABELS } from '@/lib/organization/roles';
 import { FREQUENCY_KEYS, FREQUENCY_LABELS, weeklyTotal } from '@/lib/settings/frequency';
@@ -19,12 +21,17 @@ export default async function SettingsPage() {
   const { organization, role, user } = await requireCurrentOrganization();
   const canManage = canManageSettings(role);
 
+  const supabase = await createClient();
   let settings: OrganizationSettings | null = null;
-  try {
-    settings = await getOrganizationSettings(await createClient(), organization.id);
-  } catch (error) {
-    console.error('[settings] load failed', error);
-  }
+  let soleOwned: string[] | null = null;
+  const [settingsResult, soleOwnedResult] = await Promise.allSettled([
+    getOrganizationSettings(supabase, organization.id),
+    getSoleOwnedOrganizations(supabase, user.id),
+  ]);
+  if (settingsResult.status === 'fulfilled') settings = settingsResult.value;
+  else console.error('[settings] load failed', settingsResult.reason);
+  if (soleOwnedResult.status === 'fulfilled') soleOwned = soleOwnedResult.value.map((o) => o.name);
+  else console.error('[settings] sole-owned organizations load failed', soleOwnedResult.reason);
 
   return (
     <main className="main">
@@ -113,6 +120,29 @@ export default async function SettingsPage() {
               Conectado como <strong>{user.email}</strong>
             </span>
             <SignOutButton className="btn small" />
+          </div>
+        </section>
+
+        <section className="settings-section" aria-labelledby="account-delete-section-title">
+          <div className="settings-section-head">
+            <h2 id="account-delete-section-title">Excluir conta</h2>
+            <p className="hint">Remove seu login de forma permanente. Pedimos sua senha antes de concluir.</p>
+          </div>
+          <div className="settings-section-body settings-account">
+            {soleOwned === null ? (
+              <div className="alert error" role="alert">
+                Não foi possível carregar os dados da conta agora. Recarregue a página em instantes.
+              </div>
+            ) : (
+              <>
+                <span>
+                  {soleOwned.length > 0
+                    ? `${soleOwned.length === 1 ? 'A organização' : 'As organizações'} ${soleOwned.join(', ')} e todos os dados ${soleOwned.length === 1 ? 'dela' : 'delas'} também serão excluídos.`
+                    : 'Você sai das organizações; os dados delas continuam com os proprietários.'}
+                </span>
+                <DeleteAccount ownedOrganizations={soleOwned} />
+              </>
+            )}
           </div>
         </section>
       </div>

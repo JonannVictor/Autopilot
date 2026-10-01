@@ -6,13 +6,21 @@
 // the form. RLS (owner/admin, migration 0004) and the CHECK of migration 0014
 // are the final check.
 
+import { createClient as createStatelessClient } from '@supabase/supabase-js';
 import { refresh } from 'next/cache';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { deleteAccount } from '@/lib/account/deletion';
 import type { FormState } from '@/lib/auth/form-state';
+import { requireUser } from '@/lib/auth/session';
+import { readString } from '@/lib/auth/validation';
 import { RecordNotWritableError } from '@/lib/brand/repository';
-import { getCurrentOrganization } from '@/lib/organization/current';
+import { CURRENT_ORG_COOKIE, getCurrentOrganization } from '@/lib/organization/current';
 import { canManageSettings } from '@/lib/organization/roles';
 import { updatePostingFrequency } from '@/lib/settings/repository';
 import { parseSettingsForm, type SettingsField } from '@/lib/settings/validation';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { getSupabaseEnv } from '@/lib/supabase/env';
 import { createClient } from '@/lib/supabase/server';
 
 const FORBIDDEN = 'Somente proprietários e administradores podem alterar as configurações.';
@@ -39,4 +47,48 @@ export async function saveSettingsAction(_prev: FormState<SettingsField>, formDa
 
   refresh();
   return { message: 'Configurações salvas. A próxima geração de conteúdos já usa esta frequência.' };
+}
+
+/**
+ * Deletes the signed-in user's account. The current password is required
+ * (checked with a throwaway client, so the browser session is untouched);
+ * then deleteAccount() removes the organizations the user solely owns and the
+ * auth user. The user id always comes from the session, never from the form.
+ */
+export async function deleteAccountAction(_prev: FormState<'password'>, formData: FormData): Promise<FormState<'password'>> {
+  const user = await requireUser('/settings');
+  const password = readString(formData, 'password');
+  if (!password) return { fieldErrors: { password: 'Informe sua senha para confirmar.' } };
+  if (!user.email) return { error: 'Não foi possível confirmar sua identidade. Entre novamente e tente de novo.' };
+
+  const admin = createAdminClient();
+  if (!admin) {
+    console.error('[account] delete unavailable: SUPABASE_SECRET_KEY is not set');
+    return { error: 'A exclusão de conta está indisponível no momento. Tente novamente mais tarde.' };
+  }
+
+  const { url, publishableKey } = getSupabaseEnv();
+  const verifier = createStatelessClient(url, publishableKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  const { data: check, error: checkError } = await verifier.auth.signInWithPassword({ email: user.email, password });
+  if (checkError || check.user?.id !== user.id) {
+    if (checkError?.code === 'invalid_credentials') return { fieldErrors: { password: 'Senha incorreta.' } };
+    if (checkError?.status === 429) return { error: 'Muitas tentativas em pouco tempo. Aguarde alguns minutos e tente de novo.' };
+    console.error('[account] password check failed', checkError?.code, checkError?.message);
+    return { error: 'Não foi possível confirmar sua senha agora. Tente novamente.' };
+  }
+
+  const supabase = await createClient();
+  try {
+    await deleteAccount(supabase, admin, user.id);
+  } catch (error) {
+    console.error('[account] delete failed', error);
+    return { error: 'Não foi possível excluir a conta agora. Tente novamente em instantes.' };
+  }
+
+  // The user no longer exists: drop this browser's session cookies.
+  await supabase.auth.signOut({ scope: 'local' });
+  (await cookies()).delete(CURRENT_ORG_COOKIE);
+  redirect('/login?notice=account_deleted');
 }

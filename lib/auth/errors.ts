@@ -36,3 +36,8 @@ export const LOGIN_ERROR_MESSAGES: Record<string, string> = {
   link_invalid: 'O link é inválido ou expirou. Solicite um novo.',
   session_expired: 'Sua sessão expirou. Entre novamente.',
 };
+
+/** Success notices carried in `/login?notice=`. */
+export const LOGIN_NOTICE_MESSAGES: Record<string, string> = {
+  account_deleted: 'Sua conta foi excluída. Obrigado por usar o Autopilot.',
+};
