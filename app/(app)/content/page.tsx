@@ -1,6 +1,7 @@
 import { CalendarDays, CheckCircle2, Layers, ListChecks } from 'lucide-react';
 import Link from 'next/link';
 import { z } from 'zod';
+import { LinkPending } from '@/components/app/link-pending';
 import { ContentCard, type CardItem } from '@/components/content/content-card';
 import { ContentGenerator, type ContentGeneratorProps } from '@/components/content/content-generator';
 import { formatDay } from '@/components/strategy/strategy-view';
@@ -124,6 +125,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
                 !strategy && (
                   <Link className="btn" href="/strategy">
                     Ir para Estratégia
+                    <LinkPending />
                   </Link>
                 )
               }
@@ -145,11 +147,13 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
                     aria-current={key === tab ? 'page' : undefined}
                   >
                     {label} <span className="count">{counts[key]}</span>
+                    <LinkPending />
                   </Link>
                 ))}
               </nav>
               <Link className="btn small ghost" href="/calendar">
                 <CalendarDays size={14} aria-hidden /> Ver no calendário
+                <LinkPending />
               </Link>
             </div>
             <p className="hint queue-hint">

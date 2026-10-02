@@ -4,6 +4,7 @@ import { BrainCircuit, CalendarDays, Layers, LayoutDashboard, Menu, Settings, Ta
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { LinkPending } from './link-pending';
 
 type NavItem = { href: string; label: string; short: string; icon: LucideIcon };
 
@@ -41,6 +42,7 @@ export function SidebarNav() {
             return (
               <Link key={href} href={href} className={active ? 'active' : undefined} aria-current={active ? 'page' : undefined}>
                 <Icon size={16} aria-hidden /> {label}
+                <LinkPending />
               </Link>
             );
           })}
@@ -61,6 +63,7 @@ export function BottomNav() {
           <Link key={href} href={href} className={active ? 'active' : undefined} aria-current={active ? 'page' : undefined}>
             <Icon size={20} aria-hidden />
             <span>{short}</span>
+            <LinkPending />
           </Link>
         );
       })}
@@ -91,6 +94,7 @@ export function MobileTopbar({ organizationName, children }: { organizationName:
       <header className="topbar">
         <Link href="/dashboard" className="brand">
           Auto<span>pilot</span>
+          <LinkPending />
         </Link>
         <span className="topbar-org" title={organizationName}>
           {organizationName}

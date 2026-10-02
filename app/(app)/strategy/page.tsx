@@ -1,5 +1,6 @@
 import { BrainCircuit, History, Target } from 'lucide-react';
 import Link from 'next/link';
+import { LinkPending } from '@/components/app/link-pending';
 import { StrategyDraftForm } from '@/components/strategy/strategy-draft-form';
 import { StrategyGenerator } from '@/components/strategy/strategy-generator';
 import { formatDateTime, StrategyView, StrategyWarnings } from '@/components/strategy/strategy-view';
@@ -93,6 +94,7 @@ export default async function StrategyPage() {
                 !readiness.ready && (
                   <Link className="btn" href="/brand">
                     <BrainCircuit size={16} aria-hidden /> Completar o Brand Brain
+                    <LinkPending />
                   </Link>
                 )
               }

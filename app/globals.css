@@ -301,6 +301,19 @@ summary{cursor:pointer}
 .empty-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:10px}
 
 .skeleton{border-radius:var(--r-lg);background:var(--surface);border:1px solid var(--line);animation:pulse 1.6s ease-in-out infinite}
+/* -- Navigation feedback (components/app/link-pending.tsx) ------------------
+   No route skeletons: the current page stays until the next one is ready.
+   The clicked link reacts at once; the top bar appears only if the
+   navigation takes longer than the 300 ms the old route skeletons always cost, so fast ones never flash. */
+.link-pending{position:absolute;width:0;height:0;overflow:hidden}
+.nav-progress{position:fixed;z-index:100;top:0;left:0;right:0;height:2px;overflow:hidden;pointer-events:none;visibility:hidden}
+.nav-progress::before{content:"";position:absolute;inset:0 auto 0 0;width:35%;border-radius:2px;background:var(--accent2);animation:nav-progress 1.1s ease-in-out infinite}
+html:has(.link-pending[data-pending]) .nav-progress{animation:nav-progress-show 0s linear .3s forwards}
+@keyframes nav-progress-show{to{visibility:visible}}
+@keyframes nav-progress{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+:is(.nav a,.segmented-item):has(>.link-pending[data-pending]){background:var(--surface-2);color:var(--text)}
+.bottom-nav a:has(>.link-pending[data-pending]){color:var(--text)}
+:is(.btn,.link-arrow,.step,.upcoming-item,.filter-chip):has(>.link-pending[data-pending]){cursor:progress}
 @keyframes pulse{50%{opacity:.5}}
 @keyframes spin{to{transform:rotate(360deg)}}
 .spin{animation:spin 1s linear infinite}
@@ -909,6 +922,7 @@ summary{cursor:pointer}
 }
 
 @media (prefers-reduced-motion:reduce){
+  .nav-progress::before{width:100%;opacity:.7;animation:none}
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important}
   .btn.lg:hover .btn-arrow,.btn.primary.lg:active,.btn-quiet:active{transform:none}
 }

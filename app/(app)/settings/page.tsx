@@ -1,5 +1,6 @@
 import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
+import { LinkPending } from '@/components/app/link-pending';
 import { SignOutButton } from '@/components/auth/sign-out-button';
 import { DeleteAccount } from '@/components/settings/delete-account';
 import { FrequencyForm } from '@/components/settings/frequency-form';
@@ -105,6 +106,7 @@ export default async function SettingsPage() {
             {canEditBrand(role) && (
               <Link className="link-arrow" href="/brand">
                 Editar em Minha marca <ArrowRight size={14} aria-hidden />
+                <LinkPending />
               </Link>
             )}
           </div>

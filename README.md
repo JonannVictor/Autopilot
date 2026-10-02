@@ -170,7 +170,8 @@ Fonte de verdade sobre a empresa, editada em `/brand` e persistida em `organizat
   não existir, é criado para owner/admin (`ensureBrandProfile`). Um só formulário salva empresa +
   identidade + persona + objetivos + identidade visual; serviços têm formulários próprios
   (criar, editar, ativar/desativar, excluir). Indicador de alterações não salvas, aviso ao sair da
-  página, feedback de sucesso/erro, loading (`loading.tsx`) e estados vazios.
+  página, feedback de sucesso/erro, skeleton ao abrir a URL (`RouteSkeleton`), indicador de navegação
+  (`LinkPending`) e estados vazios.
 - **Member:** vê tudo em modo leitura; os formulários de escrita não aparecem.
 - **Server Actions** (`app/(app)/brand/actions.ts`): sessão (`getUser`) → organização atual resolvida no
   servidor → `canEditBrand(role)` → validação Zod → escrita com o client do usuário (RLS). O
@@ -295,7 +296,7 @@ estratégia guarda só uma cópia de referência do momento em que foi criada).
   inteiros JSON), então uma escrita direta pela Data API também é recusada.
 - **Server Action** (`app/(app)/settings/actions.ts`): sessão → organização atual → `canManageSettings`
   (owner/admin) → validação Zod → escrita com o client do usuário (RLS 0004). Members veem os valores em
-  modo leitura. Página com valores atuais, carregamento (`loading.tsx`), erro de leitura, "Salvando…",
+  modo leitura. Página com valores atuais, skeleton ao abrir a URL, indicador de navegação, erro de leitura, "Salvando…",
   mensagens de sucesso/erro e aviso de alterações não salvas.
 - Nesta etapa não há outras configurações (o nível de autonomia saiu da tela: publicação automática
   não existe ainda).

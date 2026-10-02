@@ -1,5 +1,8 @@
 import Link from 'next/link';
+import { Suspense } from 'react';
 import { SignOutButton } from '@/components/auth/sign-out-button';
+import { LinkPending } from '@/components/app/link-pending';
+import { RouteSkeleton } from '@/components/app/route-skeleton';
 import { BottomNav, MobileTopbar, SidebarNav } from '@/components/app/sidebar-nav';
 import { requireCurrentOrganization } from '@/lib/organization/current';
 import { ROLE_LABELS } from '@/lib/organization/roles';
@@ -36,15 +39,20 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <div className="app">
+      {/* Shown while a navigation started from a link with <LinkPending /> takes long. */}
+      <div className="nav-progress" aria-hidden />
       <aside className="sidebar">
         <Link href="/dashboard" className="brand">
           Auto<span>pilot</span>
+          <LinkPending />
         </Link>
         {navigation}
       </aside>
       <div className="app-body">
         <MobileTopbar organizationName={organization.name}>{navigation}</MobileTopbar>
-        {children}
+        {/* Opening a URL streams the shell and this skeleton first; moving between
+            pages keeps the current page until the next one is ready (no fallback). */}
+        <Suspense fallback={<RouteSkeleton />}>{children}</Suspense>
         <BottomNav />
       </div>
     </div>

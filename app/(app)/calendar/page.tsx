@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
 import Link from 'next/link';
+import { LinkPending } from '@/components/app/link-pending';
 import { CalendarBoard, type CalendarEntry } from '@/components/calendar/calendar-board';
 import { STATUS_LABELS } from '@/components/content/labels';
 import { PageHeader } from '@/components/ui/page-header';
@@ -93,12 +94,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             <div className="calendar-stepper">
               <Link className="btn small icon" href={href({ date: shiftDate(params.view, params.date, -1) })} aria-label="Anterior">
                 <ChevronLeft size={16} aria-hidden />
+                <LinkPending />
               </Link>
               <Link className="btn small" href={href({ date: today })}>
                 Hoje
+                <LinkPending />
               </Link>
               <Link className="btn small icon" href={href({ date: shiftDate(params.view, params.date, 1) })} aria-label="Próximo">
                 <ChevronRight size={16} aria-hidden />
+                <LinkPending />
               </Link>
             </div>
             <h2 className="calendar-title">{rangeTitle(params.view, params.date)}</h2>
@@ -114,6 +118,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   aria-current={view === params.view ? 'page' : undefined}
                 >
                   {VIEW_LABELS[view]}
+                  <LinkPending />
                 </Link>
               ))}
             </nav>
@@ -163,6 +168,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   {filtered && (
                     <Link className="btn small ghost" href={href({ filters: noFilters })}>
                       Limpar filtros
+                      <LinkPending />
                     </Link>
                   )}
                   <button type="submit" className="btn small primary">
@@ -180,6 +186,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               <li key={filter.label}>
                 <Link className="pill filter-chip" href={filter.href} aria-label={`Remover filtro ${filter.label}`}>
                   {filter.label} <X size={12} aria-hidden />
+                  <LinkPending />
                 </Link>
               </li>
             ))}

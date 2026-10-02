@@ -27,31 +27,25 @@ export class SoleOwnerError extends Error {
 /**
  * Organizations where `userId` is the only owner. Runs as the signed-in user:
  * RLS lets members see every membership of their own organizations, which is
- * all this needs.
+ * all this needs. One read: the user's owner memberships, each with every
+ * owner of that organization.
  */
 export async function getSoleOwnedOrganizations(
   client: Client,
   userId: string,
 ): Promise<Pick<Organization, 'id' | 'name'>[]> {
-  const { data: owned, error } = await client
+  const { data, error } = await client
     .from('organization_members')
-    .select('organization:organizations(id, name)')
+    .select('organization:organizations(id, name, owners:organization_members(user_id))')
     .eq('user_id', userId)
-    .eq('role', 'owner');
+    .eq('role', 'owner')
+    .eq('organization.owners.role', 'owner');
   if (error) throw error;
 
-  const organizations = (owned ?? []).flatMap((row) => (row.organization ? [row.organization] : []));
-  if (organizations.length === 0) return [];
-
-  const { data: owners, error: ownersError } = await client
-    .from('organization_members')
-    .select('organization_id, user_id')
-    .in('organization_id', organizations.map((o) => o.id))
-    .eq('role', 'owner');
-  if (ownersError) throw ownersError;
-
-  return organizations.filter(
-    (org) => !(owners ?? []).some((o) => o.organization_id === org.id && o.user_id !== userId),
+  return (data ?? []).flatMap(({ organization }) =>
+    organization && organization.owners.every((owner) => owner.user_id === userId)
+      ? [{ id: organization.id, name: organization.name }]
+      : [],
   );
 }
 

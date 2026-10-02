@@ -1,5 +1,6 @@
 import { ArrowRight, BrainCircuit, CalendarDays, ChevronRight, Gauge, Layers, ListChecks, Repeat, Sparkles, Target, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
+import { LinkPending } from '@/components/app/link-pending';
 import { formatPlannedDate, STATUS_LABELS } from '@/components/content/labels';
 import { formatDay } from '@/components/strategy/strategy-view';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -162,6 +163,7 @@ export default async function Dashboard() {
               {strategy && (
                 <Link className="link-arrow" href="/strategy">
                   Ver estratégia <ArrowRight size={14} aria-hidden />
+                  <LinkPending />
                 </Link>
               )}
             </div>
@@ -189,6 +191,7 @@ export default async function Dashboard() {
                 action={
                   <Link className="btn primary" href="/strategy">
                     <Sparkles size={16} aria-hidden /> Criar estratégia
+                    <LinkPending />
                   </Link>
                 }
               >
@@ -205,6 +208,7 @@ export default async function Dashboard() {
                 </h2>
                 <Link className="link-arrow" href="/content">
                   Ver conteúdos <ArrowRight size={14} aria-hidden />
+                  <LinkPending />
                 </Link>
               </div>
               <div className="cycle-overview">
@@ -254,6 +258,7 @@ export default async function Dashboard() {
                       <span>{description}</span>
                     </span>
                     <ChevronRight size={16} className="step-chevron" aria-hidden />
+                    <LinkPending />
                   </Link>
                 </li>
               ))}
@@ -268,6 +273,7 @@ export default async function Dashboard() {
               {upcoming.length > 0 && (
                 <Link className="link-arrow" href="/calendar">
                   Calendário <ArrowRight size={14} aria-hidden />
+                  <LinkPending />
                 </Link>
               )}
             </div>
@@ -293,6 +299,7 @@ export default async function Dashboard() {
                         </span>
                       </span>
                       <span className={`pill status-${item.status}`}>{STATUS_LABELS[item.status]}</span>
+                      <LinkPending />
                     </Link>
                   </li>
                 ))}
