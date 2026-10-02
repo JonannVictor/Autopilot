@@ -78,7 +78,7 @@ export async function loadContentPage(
   // Second wave, in parallel: signed URLs of the creatives and, only when the list was cut by its limit, the cycle.
   const [history, creatives] = await Promise.all([
     strategy ? (list.history ?? loadContentHistory(client, organizationId, { strategyId: strategy.id })) : null,
-    buildCreativeViews(client, list.items, creativeRows),
+    buildCreativeViews(client, list.items, creativeRows, context.brand.visualIdentity.logoUrl),
   ]);
   const cycle: ContentHistoryEntry[] = strategy && history ? cycleItems(history, strategy.id) : [];
 

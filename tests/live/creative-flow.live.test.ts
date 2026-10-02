@@ -7,9 +7,11 @@
 //   TEST_CREATIVE_GENERATION=1 npx vitest run --config vitest.live.config.mts tests/live/creative-flow.live.test.ts
 //
 // Flow: content → "Gerar criativo" (POST /api/creatives, 202) → background
-// generation → Storage + metadata → regenerate (v2) → choose v1 → approve
-// the creative (the page's own form) → approve the content → /content shows
-// "Pronto para publicação". Costs are read back from ai_generations.
+// generation → Storage + metadata → regenerate (v2) → history → choose v1 →
+// edit the title → recompose v1 with the new title (v3, no image call, zero
+// cost) → approve the creative (the page's own form) → approve the content →
+// /content shows "Pronto para publicação". Costs are read back from
+// ai_generations.
 //
 // Optional: TEST_CREATIVE_SOURCE_ORG=<organization id> copies that
 // organization's Brand Brain (profile, active services) and one of its
@@ -24,7 +26,8 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createService, EMPTY_BRAND_PROFILE, toBrandProfile, updateBrandProfile } from '@/lib/brand/repository';
 import type { BrandProfile } from '@/lib/brand/types';
-import { approveContent, insertContentDrafts } from '@/lib/content/repository';
+import { approveContent, insertContentDrafts, updateContentDraft } from '@/lib/content/repository';
+import { creativeFingerprint } from '@/lib/creative/planner';
 import { chooseCreative, getCreative, listContentCreatives } from '@/lib/creative/repository';
 import { CREATIVES_BUCKET, signCreativeUrls } from '@/lib/creative/storage';
 import type { Creative } from '@/lib/creative/types';
@@ -152,8 +155,8 @@ describe.skipIf(!enabled)('LIVE (paid): creative flow through the app', () => {
     if (a) await deleteOwnedOrganizations(a.client, a.user.id);
   });
 
-  async function generate(): Promise<Creative> {
-    const response = await appFetch('/api/creatives', { jar, method: 'POST', body: JSON.stringify({ contentId: item.id }) });
+  async function generate(sourceCreativeId?: string): Promise<Creative> {
+    const response = await appFetch('/api/creatives', { jar, method: 'POST', body: JSON.stringify({ contentId: item.id, sourceCreativeId }) });
     expect(response.status).toBe(202);
     const { creativeId } = await response.json();
     // A double click while it runs is refused.
@@ -198,18 +201,59 @@ describe.skipIf(!enabled)('LIVE (paid): creative flow through the app', () => {
     GENERATION_TIMEOUT_MS + 30_000,
   );
 
-  it('chooses v1, approves the creative and the content: "Pronto para publicação"', async () => {
-    const v1 = created[0];
-    await chooseCreative(a.client, org.id, v1.id);
-    let html = await (await appFetch('/content', { jar })).text();
-    expect(html).not.toContain('Pronto para publicação');
+  it(
+    'history, choose v1, recompose it with a new title (no image call), approve both: "Pronto para publicação"',
+    async () => {
+      const [v1] = created;
+      await chooseCreative(a.client, org.id, v1.id);
+      let html = await (await appFetch('/content', { jar })).text();
+      expect(html).toContain('aria-label="Histórico de criativos"');
+      expect(html).not.toContain('Pronto para publicação');
 
-    const fields = await readFormFields('/content', jar, `creative-approve-${v1.id}`);
-    expect((await postForm('/content', jar, fields, {})).status).toBe(200);
-    expect((await getCreative(a.client, org.id, v1.id))?.status).toBe('approved');
+      // Only the title changes: v1 is out of date and is recomposed from its base image.
+      const title = `${item.title} hoje`.slice(0, 90);
+      item = await updateContentDraft(
+        a.client,
+        org.id,
+        item.id,
+        {
+          title,
+          topic: item.topic ?? '',
+          concept: item.concept ?? '',
+          objective: item.objective ?? 'authority',
+          pillar: item.pillar ?? 'Educação',
+          serviceId: item.serviceId,
+          plannedDate: item.plannedDate,
+          caption: item.caption,
+          script: item.script,
+          cta: item.cta,
+          visualBrief: item.visualBrief,
+        },
+        { format: item.format },
+      );
+      html = await (await appFetch('/content', { jar })).text();
+      expect(html).toContain('Recompor com o texto atual');
+      const imagesBefore = await a.client.from('ai_generations').select('id', { count: 'exact', head: true }).eq('organization_id', org.id);
 
-    await approveContent(a.client, org.id, item.id, item.updatedAt);
-    html = await (await appFetch('/content', { jar })).text();
-    expect(html).toContain('Pronto para publicação');
-  });
+      const started = Date.now();
+      const v3 = await generate(v1.id);
+      console.info('[live] recompose', JSON.stringify({ durationMs: Date.now() - started, costUsd: v3.costUsd, byteSize: v3.byteSize }));
+      expect(v3).toMatchObject({ version: 3, status: 'ready', isCurrent: true, costUsd: 0, model: v1.model, sourceFingerprint: creativeFingerprint(item) });
+      expect(v3.brief?.recomposedFrom).toEqual({ creativeId: v1.id, version: 1 });
+      expect(v3.brief?.textOverlay.headline).toBe(title);
+      const imagesAfter = await a.client.from('ai_generations').select('id', { count: 'exact', head: true }).eq('organization_id', org.id);
+      expect(imagesAfter.count).toBe(imagesBefore.count);
+
+      const fields = await readFormFields('/content', jar, `creative-approve-${v3.id}`);
+      expect((await postForm('/content', jar, fields, {})).status).toBe(200);
+      expect((await getCreative(a.client, org.id, v3.id))?.status).toBe('approved');
+      html = await (await appFetch('/content', { jar })).text();
+      expect(html).not.toContain('Pronto para publicação');
+
+      await approveContent(a.client, org.id, item.id, item.updatedAt);
+      html = await (await appFetch('/content', { jar })).text();
+      expect(html).toContain('Pronto para publicação');
+    },
+    GENERATION_TIMEOUT_MS + 30_000,
+  );
 });

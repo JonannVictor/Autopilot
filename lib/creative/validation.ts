@@ -171,6 +171,7 @@ export function validateBrief(
     // Portuguese guidance for the overlay; not sent to the image model.
     typographyGuidance: cleanText(output.typography_guidance.replace(/\s+/g, ' '), L.typographyGuidance),
     logoUsage: plan.logoUrl && output.logo_usage.trim().toLowerCase() !== 'none' ? 'corner' : 'none',
+    logoSource: plan.logoUrl,
     negativeConstraints,
     warnings,
     writtenBy,

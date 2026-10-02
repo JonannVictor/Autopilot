@@ -70,6 +70,12 @@ export type CreativeBrief = {
   textOverlay: { mode: OverlayMode; position: TextPosition; headline: string | null; cta: string | null };
   typographyGuidance: string;
   logoUsage: 'corner' | 'none';
+  /**
+   * The Brand Brain logo URL when this version was composed (null: the brand had
+   * none). A different logo today means the version can be recomposed with it.
+   * Absent in briefs written before this field.
+   */
+  logoSource?: string | null;
   negativeConstraints: string[];
   /** What validation removed or replaced in the model's answer. */
   warnings: string[];
@@ -128,6 +134,8 @@ export type CreativeView = {
   fallbacks: string[];
   /** The text on the image no longer matches the content (it was edited after). */
   stale: boolean;
+  /** The Brand Brain logo changed after this version was composed (recompose to apply it). */
+  logoOutdated: boolean;
   recomposedFrom: number | null;
   approvedAt: string | null;
   createdAt: string;

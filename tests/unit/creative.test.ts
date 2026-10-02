@@ -9,6 +9,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
+import { deleteAccount } from '@/lib/account/deletion';
 import { AIError } from '@/lib/ai/errors';
 import type { AiGenerationRecord } from '@/lib/ai/generations';
 import { createGenerationLimiter } from '@/lib/ai/limiter';
@@ -29,9 +30,10 @@ import { publishingReadiness } from '@/lib/creative/readiness';
 import { isStaleGeneration, toCreative, type CreativeRow } from '@/lib/creative/repository';
 import type { BriefModelOutput } from '@/lib/creative/schema';
 import { recomposedBrief, runCreativeJob, type CreativeDeps, type CreativeJob } from '@/lib/creative/service';
-import { creativePaths, previewPathOf } from '@/lib/creative/storage';
+import { creativePaths, previewPathOf, removeOrganizationCreativeFiles } from '@/lib/creative/storage';
 import type { CreativeBrief } from '@/lib/creative/types';
 import { validateBrief } from '@/lib/creative/validation';
+import { buildCreativeViews } from '@/lib/creative/view';
 import { FetchPageError } from '@/lib/research/safe-fetch';
 
 // -----------------------------------------------------------------------------
@@ -313,6 +315,9 @@ describe('brief validation', () => {
     expect(brief({ text_overlay: 'headline_cta' }, plan({ cta: null })).textOverlay).toMatchObject({ mode: 'headline', cta: null });
     expect(brief({ text_overlay: 'headline' }, plan({ title: 'R$ 10 de desconto' })).textOverlay).toMatchObject({ mode: 'none', headline: null });
     expect(brief({}, plan({}, { logoUrl: null })).logoUsage).toBe('none');
+    // The brief remembers which Brand Brain logo it was composed with.
+    expect(brief().logoSource).toBe('https://bemviver.com.br/logo.png');
+    expect(brief({}, plan({}, { logoUrl: null })).logoSource).toBeNull();
     expect(brief({ color_palette: [] }, plan({}, { colors: [] })).colorPalette).toEqual([]);
     expect(brief({ text_position: 'TOP' }).textOverlay.position).toBe('top');
   });
@@ -551,6 +556,12 @@ describe('creative pipeline', () => {
     expect(done.prompt).toBeNull();
     expect(done.model).toBe('gpt-image-2.5-flare');
     expect(done.sourceFingerprint).toBe(newPlan.fingerprint);
+    expect(done.brief.logoSource).toBe('https://bemviver.com.br/logo.png');
+
+    // Only the logo changed: recomposing applies the Brand Brain's current logo, still without a model call.
+    const newLogo = plan({}, { logoUrl: 'https://bemviver.com.br/logo-2026.png' });
+    expect(recomposedBrief(sourceBrief, newLogo, { id: 'x', version: 1 })).toMatchObject({ logoUsage: 'corner', logoSource: 'https://bemviver.com.br/logo-2026.png' });
+    expect(recomposedBrief(sourceBrief, plan({}, { logoUrl: null }), { id: 'x', version: 1 })).toMatchObject({ logoUsage: 'none', logoSource: null });
 
     expect(recomposedBrief(sourceBrief, plan({ cta: null }), { id: 'x', version: 1 }).textOverlay).toMatchObject({ mode: 'headline', cta: null });
     const noSource = deps();
@@ -605,6 +616,59 @@ describe('creative rows', () => {
     updated_at: new Date().toISOString(),
     completed_at: null,
   };
+
+  it('/content view: signed URLs per version, stale text, changed logo and dead generations', async () => {
+    const signed: string[][] = [];
+    const client = {
+      storage: {
+        from: () => ({
+          createSignedUrls: async (paths: string[]) => {
+            signed.push(paths);
+            return { data: paths.map((path) => ({ path, signedUrl: `https://signed.test/${path}`, error: null })), error: null };
+          },
+        }),
+      },
+    } as unknown as Parameters<typeof buildCreativeViews>[0];
+    const item = { id: 'content-1', status: 'draft' as const, ...POST };
+    const readyRow = (id: string, version: number, logoSource: string | null | undefined, fingerprint = creativeFingerprint(POST)): CreativeRow => {
+      const paths = creativePaths({ organizationId: 'org-1', contentId: 'content-1', version, id });
+      const stored = { ...brief(), logoSource } as Record<string, unknown>;
+      if (logoSource === undefined) delete stored.logoSource;
+      return {
+        ...row,
+        id,
+        version,
+        status: 'ready',
+        is_current: version === 1,
+        storage_path: paths.final,
+        base_storage_path: paths.base,
+        brief: stored as unknown as CreativeRow['brief'],
+        source_fingerprint: fingerprint,
+        created_at: new Date().toISOString(),
+      };
+    };
+    const versions = [
+      readyRow('c1', 1, 'https://bemviver.com.br/logo.png'),
+      readyRow('c2', 2, 'https://bemviver.com.br/old-logo.png', 'f'.repeat(32)),
+      readyRow('c3', 3, undefined),
+      { ...row, id: 'c4', version: 4 },
+    ].map(toCreative);
+
+    const views = await buildCreativeViews(client, [item], new Map([['content-1', versions]]), 'https://bemviver.com.br/logo.png');
+    const view = views.get('content-1')!;
+    expect(view.versions.map((v) => [v.version, v.stale, v.logoOutdated])).toEqual([
+      [1, false, false],
+      [2, true, true],
+      // Written before the brief recorded its logo: never flagged.
+      [3, false, false],
+      [4, false, false],
+    ]);
+    expect(view.versions[0].previewUrl).toBe(`https://signed.test/${previewPathOf(versions[0].storagePath!)}`);
+    expect(signed).toHaveLength(1);
+    // A generation that stopped without a word is shown as failed (timeout).
+    expect(view.versions[3]).toMatchObject({ status: 'failed', errorCode: 'timeout', imageUrl: null });
+    expect(view.readiness.ready).toBe(false);
+  });
 
   it('parses tolerantly (numeric cost as string, malformed brief) and detects dead generations', () => {
     const creative = toCreative(row);
@@ -689,6 +753,68 @@ describe('logo loading', () => {
 // -----------------------------------------------------------------------------
 // Limiter and secrets
 // -----------------------------------------------------------------------------
+
+describe('creative files of a deleted organization', () => {
+  /** A fake Storage bucket: folder → names, listed in pages like Supabase Storage. */
+  function fakeAdmin(tree: Record<string, string[]>, { failRemove = false } = {}) {
+    const removed: string[] = [];
+    const bucket = {
+      list: async (folder: string, { limit, offset }: { limit: number; offset: number }) => ({
+        data: (tree[folder] ?? []).slice(offset, offset + limit).map((name) => ({ name })),
+        error: null,
+      }),
+      remove: async (paths: string[]) => {
+        if (failRemove) return { data: null, error: new Error('storage down') };
+        removed.push(...paths);
+        return { data: [], error: null };
+      },
+    };
+    const from = vi.fn(() => bucket);
+    return { admin: { storage: { from } } as unknown as Parameters<typeof removeOrganizationCreativeFiles>[0], removed, from };
+  }
+
+  it("removes every file under the organization's folder, page by page", async () => {
+    const many = Array.from({ length: 1001 }, (_, i) => `v${i + 1}-x.jpg`);
+    const { admin, removed, from } = fakeAdmin({ 'org-1': ['content-1', 'content-2'], 'org-1/content-1': many, 'org-1/content-2': ['v1-y.jpg', 'v1-y-base.jpg'], 'org-2/content-9': ['v1-z.jpg'] });
+    await removeOrganizationCreativeFiles(admin, 'org-1');
+    expect(from).toHaveBeenCalledWith('creatives');
+    expect(removed).toHaveLength(1003);
+    expect(removed).toContain('org-1/content-1/v1001-x.jpg');
+    expect(removed).toContain('org-1/content-2/v1-y-base.jpg');
+    expect(removed.every((path) => path.startsWith('org-1/'))).toBe(true);
+  });
+
+  it('a Storage failure is logged, never thrown (the organization is already gone)', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { admin } = fakeAdmin({ 'org-1': ['content-1'], 'org-1/content-1': ['v1-x.jpg'] }, { failRemove: true });
+    await expect(removeOrganizationCreativeFiles(admin, 'org-1')).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('deleting the account removes the creative files of each organization it deleted', async () => {
+    let memberReads = 0;
+    const query = (result: unknown) => {
+      const chain: Record<string, unknown> = {};
+      for (const method of ['select', 'eq', 'delete', 'in']) chain[method] = () => chain;
+      chain.then = (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve);
+      return chain;
+    };
+    const client = {
+      from: (table: string) =>
+        table === 'organization_members'
+          ? query({ data: memberReads++ === 0 ? [{ organization: { id: 'org-1', name: 'Org 1', owners: [{ user_id: 'u1' }] } }] : [], error: null })
+          : query({ data: [{ id: 'org-1' }], error: null }),
+    } as unknown as Parameters<typeof deleteAccount>[0];
+    const { admin, removed } = fakeAdmin({ 'org-1': ['content-1'], 'org-1/content-1': ['v1-x.jpg', 'v1-x-base.jpg', 'v1-x-preview.jpg'] });
+    const deleteUser = vi.fn(async () => ({ error: null }));
+    Object.assign(admin, { auth: { admin: { deleteUser } } });
+
+    await deleteAccount(client, admin, 'u1');
+    expect(removed).toEqual(['org-1/content-1/v1-x.jpg', 'org-1/content-1/v1-x-base.jpg', 'org-1/content-1/v1-x-preview.jpg']);
+    expect(deleteUser).toHaveBeenCalledWith('u1');
+  });
+});
 
 describe('creative limiter', () => {
   it('allows a few generations at once per organization, within the window budget', () => {

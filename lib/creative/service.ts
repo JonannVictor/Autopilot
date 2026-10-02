@@ -67,7 +67,7 @@ export type CreativeJobResult = { status: 'ready'; costUsd: number | null } | { 
 
 type Stage = 'brief' | 'image' | 'compose' | 'storage';
 
-/** The brief of a recomposition: same visual decisions, the content's current text and logo. */
+/** The brief of a recomposition: same visual decisions, the content's current text and the Brand Brain's current logo. */
 export function recomposedBrief(source: CreativeBrief, plan: CreativePlan, from: { id: string; version: number }): CreativeBrief {
   let mode = source.textOverlay.mode;
   if (!plan.overlay.headline) mode = 'none';
@@ -82,6 +82,7 @@ export function recomposedBrief(source: CreativeBrief, plan: CreativePlan, from:
       cta: mode === 'headline_cta' ? plan.overlay.cta : null,
     },
     logoUsage: plan.logoUrl ? 'corner' : 'none',
+    logoSource: plan.logoUrl,
     warnings: [],
     recomposedFrom: { creativeId: from.id, version: from.version },
   };

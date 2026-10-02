@@ -430,8 +430,9 @@ ainda (Etapa 2: Instagram).
   o card consulta `GET /api/creatives/<id>`. Recarregar mostra "Gerando criativo…" (estado no banco).
   Clique duplo: índice único (uma geração por conteúdo) → 409. Geração parada sem resposta vira `timeout`
   após 8 min.
-- **Recompor**: a imagem-base (sem texto/logo) fica guardada; quando o título/CTA muda, "Recompor com o
-  texto atual" gera uma nova versão sem nova imagem (custo zero).
+- **Recompor**: a imagem-base (sem texto/logo) fica guardada; quando o título/CTA muda ("Recompor com o
+  texto atual") ou a logo do Brand Brain muda ("Recompor com a logo atual"), gera uma nova versão sem nova
+  imagem (custo zero). O briefing guarda a logo usada (`logoSource`) para detectar a troca.
 - **Revisão** (`app/(app)/content/creative-actions.ts`): "Usar este" (todo membro, salvo trocar uma versão
   aprovada), "Aprovar criativo" e "Retirar aprovação" (owner/admin).
 
@@ -445,7 +446,8 @@ ainda (Etapa 2: Instagram).
   só o backend (service role). Nenhum usuário apaga versões.
 - Storage: bucket **privado** `creatives` (JPEG, 10 MB), caminhos `{org}/{conteúdo}/v{n}-{id}.jpg`
   (+ `-base.jpg`, `-preview.jpg`). Leitura: membros da organização do caminho (URLs assinadas de 1 h,
-  criadas com o cliente do usuário). Escrita: só o backend. Excluir um rascunho remove os arquivos dele.
+  criadas com o cliente do usuário). Escrita: só o backend. Excluir um rascunho remove os arquivos dele;
+  excluir a conta remove os arquivos das organizações excluídas (objetos do Storage não saem por cascade).
 
 ## Camada de IA (`lib/ai`)
 

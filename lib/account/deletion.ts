@@ -8,11 +8,12 @@
 //
 // The delete-account flow in /settings (deleteAccount below) resolves it by
 // deleting, as the user, every organization they solely own (with everything
-// in it), then the auth user. Memberships in other organizations go away with
+// in it, including its creative files in Storage), then the auth user. Memberships in other organizations go away with
 // the profile (cascade); created_by/approved_by references become null.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/types/database';
+import { removeOrganizationCreativeFiles } from '@/lib/creative/storage';
 import type { Organization } from '@/lib/organization/repository';
 
 type Client = SupabaseClient<Database>;
@@ -58,7 +59,8 @@ export async function assertAccountCanBeDeleted(client: Client, userId: string):
 /**
  * Permanently deletes the account of `userId`:
  * 1. as the user (RLS: only owners delete an organization), every organization
- *    they solely own, which cascades to all of its data;
+ *    they solely own, which cascades to all of its rows; then, with the admin
+ *    client, its creative files (Storage objects do not cascade);
  * 2. checks nothing is left (assertAccountCanBeDeleted);
  * 3. with the admin client, the auth user (sessions and profile go with it).
  *
@@ -71,6 +73,7 @@ export async function deleteAccount(client: Client, admin: Client, userId: strin
     if (error) throw error;
     // RLS filters instead of failing: no row back means it was not deleted.
     if (!data?.length) throw new Error(`organization ${organization.id} was not deleted`);
+    await removeOrganizationCreativeFiles(admin, organization.id);
   }
 
   await assertAccountCanBeDeleted(client, userId);

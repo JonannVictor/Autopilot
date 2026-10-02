@@ -72,6 +72,39 @@ export async function removeContentCreativeFiles(admin: Client, organizationId: 
   }
 }
 
+/** Page size of Storage listings. */
+const LIST_PAGE = 1000;
+
+async function listAll(bucket: ReturnType<Client['storage']['from']>, folder: string): Promise<string[]> {
+  const names: string[] = [];
+  for (let offset = 0; ; offset += LIST_PAGE) {
+    const { data, error } = await bucket.list(folder, { limit: LIST_PAGE, offset });
+    if (error) throw error;
+    names.push(...(data ?? []).map((entry) => entry.name));
+    if ((data ?? []).length < LIST_PAGE) return names;
+  }
+}
+
+/**
+ * Removes every creative file of an organization ("{organization_id}/…"),
+ * after the organization was deleted: its rows go by cascade, its files do
+ * not. Best effort like removeContentCreativeFiles(): a failure is logged.
+ */
+export async function removeOrganizationCreativeFiles(admin: Client, organizationId: string): Promise<void> {
+  const bucket = admin.storage.from(CREATIVES_BUCKET);
+  try {
+    for (const contentFolder of await listAll(bucket, organizationId)) {
+      const folder = `${organizationId}/${contentFolder}`;
+      const paths = (await listAll(bucket, folder)).map((name) => `${folder}/${name}`);
+      if (paths.length === 0) continue;
+      const { error } = await bucket.remove(paths);
+      if (error) throw error;
+    }
+  } catch (error) {
+    console.error('[creative] could not remove the files of a deleted organization', error);
+  }
+}
+
 /**
  * Signed URLs for paths the USER can read (Storage RLS: members of the
  * organization in the path). Paths the user cannot read get no URL.

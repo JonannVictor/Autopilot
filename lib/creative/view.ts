@@ -1,6 +1,6 @@
 // What /content shows of each piece's creatives: every version with short-lived
 // signed URLs (private bucket; signed with the user's client, so Storage RLS
-// applies), whether the text on the image is out of date, and the "ready to
+// applies), whether the text or the logo on the image is out of date, and the "ready to
 // publish" checklist. One batch of signed URLs for the whole page.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -27,6 +27,8 @@ export async function buildCreativeViews(
   client: SupabaseClient<Database>,
   items: ViewContent[],
   creatives: Map<string, Creative[]>,
+  /** The Brand Brain logo URL now (a version composed with another one can be recomposed). */
+  logoUrl: string | null,
   now = Date.now(),
 ): Promise<Map<string, ContentCreatives>> {
   const paths: string[] = [];
@@ -58,6 +60,7 @@ export async function buildCreativeViews(
         errorCode: dead ? 'timeout' : creative.errorCode,
         fallbacks: creative.fallbacks,
         stale: Boolean(creative.sourceFingerprint && creative.sourceFingerprint !== fingerprint),
+        logoOutdated: creative.brief?.logoSource !== undefined && creative.brief.logoSource !== logoUrl,
         recomposedFrom: creative.brief?.recomposedFrom?.version ?? null,
         approvedAt: creative.approvedAt,
         createdAt: creative.createdAt,

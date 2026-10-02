@@ -604,7 +604,7 @@ html:has(.link-pending[data-pending]) .nav-progress{animation:nav-progress-show 
 .creative-action-form{display:contents}
 .creative-action-form .alert{flex-basis:100%;margin:0}
 .creative-panel>.alert{margin:0}
-.creative-versions{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+.creative-versions{display:flex;flex-wrap:wrap;gap:6px}
 .creative-thumb{position:relative;flex:none;display:grid;place-items:center;width:44px;padding:0;overflow:hidden;border:1px solid var(--line-strong);border-radius:var(--r-xs);background:var(--inset);color:var(--muted)}
 .creative-thumb.ratio-4x5{aspect-ratio:4/5}
 .creative-thumb.ratio-9x16{aspect-ratio:9/16}

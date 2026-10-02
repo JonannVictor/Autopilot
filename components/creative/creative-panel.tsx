@@ -152,7 +152,7 @@ export function CreativePanel({ contentId, format, supported, versions, readines
             <Loader2 size={22} className="spin" aria-hidden />
             <strong>Gerando criativo…</strong>
             <span className="hint" suppressHydrationWarning>
-              {formatElapsed(now - generatingSince)} · costuma levar de 1 a 2 minutos. Você pode continuar usando a página.
+              {formatElapsed(now - generatingSince)} · costuma levar menos de 1 minuto. Você pode continuar usando a página.
             </span>
             <div className="progress indeterminate" aria-hidden>
               <span />
@@ -211,6 +211,11 @@ export function CreativePanel({ contentId, format, supported, versions, readines
                 <AlertTriangle size={12} aria-hidden /> Texto desatualizado
               </span>
             )}
+            {selected.logoOutdated && (
+              <span className="pill tone-warning" title="A logo do Brand Brain mudou depois deste criativo.">
+                <AlertTriangle size={12} aria-hidden /> Logo desatualizada
+              </span>
+            )}
           </div>
           <p className="hint creative-origin">
             {selected.recomposedFrom ? `Recomposto da v${selected.recomposedFrom}` : selected.model}
@@ -247,9 +252,15 @@ export function CreativePanel({ contentId, format, supported, versions, readines
                 <RotateCcw size={14} aria-hidden /> Retirar aprovação
               </ActionForm>
             )}
-            {canGenerate && selected.stale && (
-              <button type="button" className="btn small" onClick={() => start('standard', selected.id)} disabled={busy} title="Aplica o texto atual do conteúdo sobre a mesma imagem, sem gerar outra.">
-                <Type size={14} aria-hidden /> Recompor com o texto atual
+            {canGenerate && (selected.stale || selected.logoOutdated) && (
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => start('standard', selected.id)}
+                disabled={busy}
+                title="Aplica o texto atual do conteúdo e a logo atual da marca sobre a mesma imagem, sem gerar outra (sem custo)."
+              >
+                <Type size={14} aria-hidden /> {selected.stale ? 'Recompor com o texto atual' : 'Recompor com a logo atual'}
               </button>
             )}
           </div>
