@@ -1,8 +1,9 @@
 // Everything /content reads, in one wave of parallel queries (after the
 // session and the membership): what the page plans the next batch with
 // (Brand Context, active strategy and its cycle), the content with its
-// approvers, a summary of each piece's history and, when one piece is opened
-// from the URL (?item=), that piece's full history.
+// approvers, a summary of each piece's history, each piece's creatives (with
+// one batch of signed URLs) and, when one piece is opened from the URL
+// (?item=), that piece's full history.
 //
 // Same answers as loadContentInputs() + listContentItems() +
 // listContentVersions() + the history reads the page used to make, with fewer
@@ -15,6 +16,8 @@ import type { BrandContext } from '@/lib/ai/types';
 import { buildBrandContext } from '@/lib/brand/context';
 import { getBrandProfile, listServices, toBrandProfile } from '@/lib/brand/repository';
 import type { Service } from '@/lib/brand/types';
+import { listCreativesByContent } from '@/lib/creative/repository';
+import { buildCreativeViews, type ContentCreatives } from '@/lib/creative/view';
 import type { Organization } from '@/lib/organization/repository';
 import { getActiveStrategy } from '@/lib/strategy/repository';
 import type { ContentStrategy } from '@/lib/strategy/types';
@@ -46,6 +49,8 @@ export type ContentPageData = {
   versions: Map<string, ContentVersionSummary>;
   /** Full history of the piece opened from the URL. */
   focus: ContentItemHistory | null;
+  /** Creative versions and "ready to publish" per content id. */
+  creatives: Map<string, ContentCreatives>;
 };
 
 export async function loadContentPage(
@@ -54,7 +59,7 @@ export async function loadContentPage(
   { focusId = null }: { focusId?: string | null } = {},
 ): Promise<ContentPageData> {
   const organizationId = organization.id;
-  const [profile, services, settings, strategy, list, versions, focus] = await Promise.all([
+  const [profile, services, settings, strategy, list, versions, focus, creativeRows] = await Promise.all([
     getBrandProfile(client, organizationId),
     listServices(client, organizationId),
     // Same read as loadBrandContext().
@@ -63,18 +68,19 @@ export async function loadContentPage(
     listContentForReview(client, organizationId),
     summarizeContentVersions(client, organizationId),
     focusId ? loadContentItemHistory(client, organizationId, focusId) : null,
+    listCreativesByContent(client, organizationId),
   ]);
   if (settings.error) throw settings.error;
 
   // buildBrandContext() keeps the active services only, like loadBrandContext().
   const context = buildBrandContext({ organization, profile: toBrandProfile(profile), services, settings: settings.data });
 
-  let cycle: ContentHistoryEntry[] = [];
-  if (strategy) {
-    // Only when the list was cut by its limit does the cycle need its own read.
-    const history = list.history ?? (await loadContentHistory(client, organizationId, { strategyId: strategy.id }));
-    cycle = cycleItems(history, strategy.id);
-  }
+  // Second wave, in parallel: signed URLs of the creatives and, only when the list was cut by its limit, the cycle.
+  const [history, creatives] = await Promise.all([
+    strategy ? (list.history ?? loadContentHistory(client, organizationId, { strategyId: strategy.id })) : null,
+    buildCreativeViews(client, list.items, creativeRows),
+  ]);
+  const cycle: ContentHistoryEntry[] = strategy && history ? cycleItems(history, strategy.id) : [];
 
-  return { context, strategy, cycle, items: list.items, approvers: list.approvers, services, versions, focus };
+  return { context, strategy, cycle, items: list.items, approvers: list.approvers, services, versions, focus, creatives };
 }

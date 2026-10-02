@@ -22,6 +22,8 @@ import { canApproveContent, canWorkOnContentDrafts } from '@/lib/organization/ro
 import type { OrgRole } from '@/types/domain';
 import { localDate } from '@/lib/strategy/engine';
 import { getActiveStrategy } from '@/lib/strategy/repository';
+import { removeContentCreativeFiles } from '@/lib/creative/storage';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
 const FORBIDDEN = 'Você não tem permissão para alterar conteúdos.';
@@ -113,6 +115,9 @@ export async function deleteContentDraftAction(_prev: FormState, formData: FormD
   } catch (error) {
     return { error: writeError('delete draft', error) };
   }
+  // Its creatives went with it (cascade); their files are removed by the backend (best effort).
+  const admin = createAdminClient();
+  if (admin) await removeContentCreativeFiles(admin, organizationId, id.data);
 
   refresh();
   return { message: 'Rascunho excluído.' };

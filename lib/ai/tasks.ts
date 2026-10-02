@@ -1,8 +1,10 @@
 // What the product asks the AI to do, independent of any provider. Features
 // name a task (and may raise its complexity); the router turns that into a
 // provider/model. Wired today: brand_analysis (Brand Brain), marketing_strategy
-// (Strategy Engine) and content_planning (Content Engine); the other tasks
-// declare where upcoming features will land.
+// (Strategy Engine), content_planning (Content Engine) and creative_brief
+// (Creative Engine: the visual brief of an image); the other tasks declare
+// where upcoming features will land. Images themselves are not text tasks:
+// they go through lib/ai/image.
 
 import type { ProviderId } from './models';
 
@@ -27,6 +29,8 @@ export const AI_TASKS = {
   caption: { complexity: 'standard' },
   metrics_analysis: { complexity: 'standard' },
   content_ideas: { complexity: 'standard' },
+  // Visual brief of a creative from content already written and validated.
+  creative_brief: { complexity: 'standard' },
   // complex: brand understanding, strategy and planning
   // The Brand Brain prompt and its anti-hallucination rules were written and
   // tuned on Claude: Anthropic first, the others as fallback.

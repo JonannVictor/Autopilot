@@ -7,8 +7,11 @@ import { getSupabaseEnv } from './env';
  * Supabase client with the secret (service_role) key: bypasses RLS. Server only
  * (`server-only` makes a client-side import fail the build), and only for
  * backend infrastructure writes that users must not be able to make themselves
- * — today, the ai_generations cost records and deleting the auth user at the
- * end of the delete-account flow (lib/account/deletion.ts). Never for user-facing reads or
+ * — today, the ai_generations cost records, the Creative Engine's versions
+ * (content_creatives: status, file paths, provider, cost) and files (bucket
+ * "creatives"), after the route checked the user, the organization and the
+ * content as the user; and deleting the auth user at the end of the
+ * delete-account flow (lib/account/deletion.ts). Never for user-facing reads or
  * Brand Brain writes: those run as the user, under RLS.
  *
  * Returns null when SUPABASE_SECRET_KEY is not configured.

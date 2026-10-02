@@ -12,6 +12,7 @@ import { CONTENT_FORMAT_LABELS, CONTENT_FORMATS, FORMAT_FREQUENCY_KEY } from '@/
 import { planNextBatch } from '@/lib/content/engine';
 import { CONTENT_ERROR_MESSAGES } from '@/lib/content/errors';
 import { loadContentPage, type ContentPageData } from '@/lib/content/page-data';
+import type { ContentCreatives } from '@/lib/creative/view';
 import { isApproved } from '@/lib/content/review';
 import type { ContentHistoryEntry, ContentItem } from '@/lib/content/types';
 import { requireCurrentOrganization } from '@/lib/organization/current';
@@ -23,6 +24,13 @@ import { weeklyTotal, type PostingFrequency } from '@/lib/settings/frequency';
 import { createClient } from '@/lib/supabase/server';
 
 const CYCLE_WEEKS = STRATEGY_PERIOD_DAYS / 7;
+
+/** A piece without creatives data (never expected: every listed piece has an entry). */
+const NO_CREATIVES: ContentCreatives = {
+  supported: false,
+  versions: [],
+  readiness: { ready: false, checks: [], missing: [] },
+};
 
 type Batch = { key: string; start: string | null; end: string | null; items: ContentItem[] };
 
@@ -201,6 +209,8 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
                           approverName={item.approvedBy ? (data.approvers[item.approvedBy] ?? null) : null}
                           expanded={item.id === focusId ? data.focus : null}
                           focusHref={focusHref(item.id)}
+                          creatives={data.creatives.get(item.id) ?? NO_CREATIVES}
+                          canGenerateCreative={canWork}
                         />
                       );
                     })}

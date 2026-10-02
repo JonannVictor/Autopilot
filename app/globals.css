@@ -572,6 +572,56 @@ html:has(.link-pending[data-pending]) .nav-progress{animation:nav-progress-show 
 .content-actions{display:grid;gap:10px;padding-top:12px;border-top:1px solid var(--line)}
 .content-actions form{margin:0}
 .content-actions .action-end{margin-left:auto}
+
+/* -- Creative (image of a content: /content card) ---------------------------- */
+.content-card-main{display:grid;grid-template-columns:clamp(200px,26%,260px) minmax(0,1fr);gap:20px;align-items:start}
+.content-card-column{display:grid;gap:12px;min-width:0}
+.content-card-head>.ready-tag{margin-left:auto}
+.content-card-head>.ready-tag+.pill[class*=status-]{margin-left:0}
+.creative-panel{display:grid;gap:10px;min-width:0}
+.creative-frame{position:relative;display:grid;place-items:center;width:100%;overflow:hidden;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--inset)}
+.creative-frame.ratio-4x5{aspect-ratio:4/5}
+.creative-frame.ratio-9x16{aspect-ratio:9/16;width:min(100%,220px);justify-self:center}
+.creative-frame.is-generating{border-color:var(--accent-line);background:linear-gradient(110deg,var(--inset) 20%,var(--surface-2) 40%,var(--inset) 60%);background-size:250% 100%;animation:creative-shimmer 1.8s linear infinite}
+@keyframes creative-shimmer{from{background-position:120% 0}to{background-position:-120% 0}}
+.creative-image{display:block;width:100%;height:100%}
+.creative-image img{display:block;width:100%;height:100%;object-fit:cover}
+.creative-image:hover img{opacity:.92}
+.creative-empty,.creative-generating{display:grid;justify-items:center;align-content:center;gap:8px;padding:16px;text-align:center;color:var(--muted)}
+.creative-empty strong,.creative-generating strong{color:var(--text);font-size:14px;font-weight:600}
+.creative-empty .btn,.creative-generating .btn{margin-top:4px}
+.creative-failed{color:var(--danger)}
+.creative-failed .hint{color:#fca5a5}
+.creative-generating .progress{width:min(160px,80%);margin-top:6px}
+.progress.indeterminate>span{width:35%;animation:nav-progress 1.4s ease-in-out infinite}
+.creative-meta{display:grid;gap:6px}
+.creative-tags{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px}
+.creative-origin{font-size:12px}
+.creative-fallbacks>summary{font-size:12px;color:var(--warning);list-style:none;width:max-content}
+.creative-fallbacks>summary::-webkit-details-marker{display:none}
+.creative-fallbacks .plain-list{font-size:12px;color:var(--muted)}
+.creative-actions,.creative-regenerate{gap:6px}
+.creative-action-form{display:contents}
+.creative-action-form .alert{flex-basis:100%;margin:0}
+.creative-panel>.alert{margin:0}
+.creative-versions{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+.creative-thumb{position:relative;flex:none;display:grid;place-items:center;width:44px;padding:0;overflow:hidden;border:1px solid var(--line-strong);border-radius:var(--r-xs);background:var(--inset);color:var(--muted)}
+.creative-thumb.ratio-4x5{aspect-ratio:4/5}
+.creative-thumb.ratio-9x16{aspect-ratio:9/16}
+.creative-thumb img{width:100%;height:100%;object-fit:cover}
+.creative-thumb.selected{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-line)}
+.creative-thumb-label{position:absolute;left:0;right:0;bottom:0;padding:1px 0;background:rgba(9,9,11,.78);color:var(--text);font-size:10.5px;font-weight:600;line-height:1.3}
+.readiness{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--inset)}
+.readiness.is-ready{border-color:var(--success-line);background:var(--success-soft)}
+.readiness-title{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--text-2)}
+.readiness.is-ready .readiness-title{color:var(--success)}
+.readiness-list{display:grid;gap:3px;margin:0;padding:0;list-style:none;font-size:12.5px}
+.readiness-list li{display:flex;align-items:center;gap:6px;color:var(--muted)}
+.readiness-list li.ok{color:var(--success)}
+@media (max-width:767px){
+  .content-card-main{grid-template-columns:minmax(0,1fr)}
+  .creative-panel{width:100%;max-width:420px;justify-self:center}
+}
 .content-edit>summary{list-style:none;width:max-content}
 .content-edit>summary::-webkit-details-marker{display:none}
 .content-edit[open]{flex-basis:100%;order:5}

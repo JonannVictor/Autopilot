@@ -173,6 +173,134 @@ export type Database = {
           },
         ]
       }
+      content_creatives: {
+        Row: {
+          approved_at: string | null
+          approved_by: string | null
+          base_storage_path: string | null
+          brief: Json | null
+          brief_version: number | null
+          byte_size: number | null
+          completed_at: string | null
+          content_id: string
+          cost_usd: number | null
+          created_at: string
+          created_by: string | null
+          duration_ms: number | null
+          error_code: string | null
+          fallbacks: string[]
+          height: number | null
+          id: string
+          is_current: boolean
+          mime_type: string | null
+          model: string | null
+          organization_id: string
+          preset: string
+          prompt: string | null
+          provider: string | null
+          quality: string | null
+          source_fingerprint: string | null
+          status: string
+          storage_path: string | null
+          updated_at: string
+          version: number
+          width: number | null
+        }
+        Insert: {
+          approved_at?: string | null
+          approved_by?: string | null
+          base_storage_path?: string | null
+          brief?: Json | null
+          brief_version?: number | null
+          byte_size?: number | null
+          completed_at?: string | null
+          content_id: string
+          cost_usd?: number | null
+          created_at?: string
+          created_by?: string | null
+          duration_ms?: number | null
+          error_code?: string | null
+          fallbacks?: string[]
+          height?: number | null
+          id?: string
+          is_current?: boolean
+          mime_type?: string | null
+          model?: string | null
+          organization_id: string
+          preset: string
+          prompt?: string | null
+          provider?: string | null
+          quality?: string | null
+          source_fingerprint?: string | null
+          status?: string
+          storage_path?: string | null
+          updated_at?: string
+          version: number
+          width?: number | null
+        }
+        Update: {
+          approved_at?: string | null
+          approved_by?: string | null
+          base_storage_path?: string | null
+          brief?: Json | null
+          brief_version?: number | null
+          byte_size?: number | null
+          completed_at?: string | null
+          content_id?: string
+          cost_usd?: number | null
+          created_at?: string
+          created_by?: string | null
+          duration_ms?: number | null
+          error_code?: string | null
+          fallbacks?: string[]
+          height?: number | null
+          id?: string
+          is_current?: boolean
+          mime_type?: string | null
+          model?: string | null
+          organization_id?: string
+          preset?: string
+          prompt?: string | null
+          provider?: string | null
+          quality?: string | null
+          source_fingerprint?: string | null
+          status?: string
+          storage_path?: string | null
+          updated_at?: string
+          version?: number
+          width?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_creatives_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_creatives_content_id_organization_id_fkey"
+            columns: ["content_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "content_items"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "content_creatives_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_creatives_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       content_item_versions: {
         Row: {
           changed_fields: string[]

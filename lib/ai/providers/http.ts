@@ -25,9 +25,16 @@ export function toJsonSchema(schema: z.ZodType): Record<string, unknown> {
  */
 export async function postJson(
   provider: ProviderId,
-  { url, headers, body, signal, fetchImpl = fetch }: { url: string; headers: Record<string, string>; body: unknown; signal?: AbortSignal; fetchImpl?: FetchLike },
+  {
+    url,
+    headers,
+    body,
+    signal,
+    fetchImpl = fetch,
+    timeoutMs = PROVIDER_TIMEOUT_MS,
+  }: { url: string; headers: Record<string, string>; body: unknown; signal?: AbortSignal; fetchImpl?: FetchLike; timeoutMs?: number },
 ): Promise<unknown> {
-  const timeout = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
 
   let response: Response;
@@ -58,11 +65,15 @@ export async function postJson(
     console.error(`[ai:${provider}] HTTP ${response.status}`, code ?? '');
     if (response.status === 401 || response.status === 403 || code === 'API_KEY_INVALID') throw new AIError('not_configured');
     if (response.status === 429) throw new AIError('rate_limited');
+    // OpenAI safety system (text and image requests): a refusal, not an outage.
+    if (code && REFUSAL_CODES.has(code)) throw new AIError('refused');
     if (response.status === 408 || response.status === 504) throw new AIError('timeout');
     throw new AIError('provider_error');
   }
   return payload;
 }
+
+const REFUSAL_CODES = new Set(['moderation_blocked', 'content_policy_violation']);
 
 /** Provider error code/status from an error body, if any (OpenAI and Google shapes). */
 function providerErrorCode(payload: unknown): string | null {

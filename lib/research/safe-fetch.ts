@@ -1,12 +1,14 @@
-// Fetches one public web page for the company research, with SSRF protection
-// and hard limits. No crawler: callers decide which (few) pages to request.
+// Fetches one public resource — a web page for the company research, an image
+// such as the brand logo for the Creative Engine — with SSRF protection and
+// hard limits. No crawler: callers decide which (few) URLs to request.
 //
 // - Every URL (the first one and each redirect) goes through assertPublicUrl().
 // - The DNS lookup used for the connection itself rejects private addresses,
 //   so what is checked is exactly what is connected to (no rebinding window).
 // - Redirects are followed manually (max MAX_REDIRECTS), re-checked each hop.
 // - Timeout for the whole request and a byte cap on the (decompressed) body.
-// - Only HTML is read; anything else is refused before downloading it.
+// - Only the expected content types are read (HTML for pages, images for
+//   fetchPublicImage); anything else is refused before downloading it.
 
 import 'server-only';
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
@@ -25,7 +27,7 @@ export const FETCH_LIMITS = {
 
 export class FetchPageError extends Error {
   constructor(
-    readonly reason: 'timeout' | 'too_large' | 'not_html' | 'status' | 'network' | 'too_many_redirects',
+    readonly reason: 'timeout' | 'too_large' | 'not_html' | 'not_image' | 'status' | 'network' | 'too_many_redirects',
     readonly status?: number,
   ) {
     super(`fetch_page:${reason}${status ? `:${status}` : ''}`);
@@ -34,6 +36,7 @@ export class FetchPageError extends Error {
 }
 
 export type FetchedPage = { url: URL; status: number; contentType: string; body: string };
+export type FetchedResource = { url: URL; status: number; contentType: string; body: Buffer };
 
 /** One HTTP exchange, without following redirects. Injectable for tests. */
 export type Transport = (
@@ -80,6 +83,7 @@ export function createSafeLookup(resolve: Resolver = defaultResolver): LookupFun
 }
 
 const USER_AGENT = 'AutopilotBot/0.1 (+company profile research; single visit requested by the site owner)';
+const HTML_ACCEPT = 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1';
 
 async function readLimited(stream: Readable, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -96,7 +100,7 @@ async function readLimited(stream: Readable, maxBytes: number): Promise<Buffer> 
 }
 
 /** Node http(s) transport with the safe DNS lookup. */
-export function createNodeTransport(resolve?: Resolver): Transport {
+export function createNodeTransport(resolve?: Resolver, { accept = HTML_ACCEPT }: { accept?: string } = {}): Transport {
   const lookup = createSafeLookup(resolve);
   return (url, { signal, maxBytes }) =>
     new Promise((resolvePromise, reject) => {
@@ -111,7 +115,7 @@ export function createNodeTransport(resolve?: Resolver): Transport {
           agent: false,
           headers: {
             'user-agent': USER_AGENT,
-            accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+            accept,
             'accept-language': 'pt-BR,pt;q=0.9,en;q=0.5',
             'accept-encoding': 'gzip, deflate, br',
           },
@@ -164,22 +168,29 @@ function decodeBody(body: Buffer, contentType: string): string {
   }
 }
 
+type FetchOptions = { transport?: Transport; signal?: AbortSignal; timeoutMs?: number; maxBytes?: number; maxRedirects?: number };
+
 /**
- * GETs a public HTML page. Throws UnsafeUrlError (blocked URL or redirect
- * target) or FetchPageError (timeout, size, status, type, network).
+ * GETs a public resource whose content type is one of `types`. Throws
+ * UnsafeUrlError (blocked URL or redirect target) or FetchPageError (timeout,
+ * size, status, type — `refusal` —, network).
  */
-export async function fetchPublicPage(
+export async function fetchPublicResource(
   input: string | URL,
   {
-    transport = createNodeTransport(),
+    types,
+    refusal,
+    accept,
+    transport = createNodeTransport(undefined, { accept }),
     signal,
     timeoutMs = FETCH_LIMITS.timeoutMs,
     maxBytes = FETCH_LIMITS.maxBytes,
     maxRedirects = FETCH_LIMITS.maxRedirects,
-  }: { transport?: Transport; signal?: AbortSignal; timeoutMs?: number; maxBytes?: number; maxRedirects?: number } = {},
-): Promise<FetchedPage> {
+  }: FetchOptions & { types: readonly string[]; refusal: 'not_html' | 'not_image'; accept?: string },
+): Promise<FetchedResource> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const allowed = (contentType: string) => types.some((type) => contentType.includes(type));
 
   let url = assertPublicUrl(input);
   for (let hop = 0; ; hop++) {
@@ -197,7 +208,7 @@ export async function fetchPublicPage(
     const contentType = (headers['content-type'] ?? '').toLowerCase();
     const declaredLength = Number(headers['content-length']);
     const redirect = status >= 300 && status < 400 ? headers.location : undefined;
-    if (redirect || status < 200 || status >= 300 || !HTML_TYPES.some((type) => contentType.includes(type))) {
+    if (redirect || status < 200 || status >= 300 || !allowed(contentType)) {
       response.discard?.();
     }
 
@@ -214,7 +225,7 @@ export async function fetchPublicPage(
     }
     if (status < 200 || status >= 300) throw new FetchPageError('status', status);
 
-    if (!HTML_TYPES.some((type) => contentType.includes(type))) throw new FetchPageError('not_html');
+    if (!allowed(contentType)) throw new FetchPageError(refusal);
     if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
       response.discard?.();
       throw new FetchPageError('too_large');
@@ -229,6 +240,23 @@ export async function fetchPublicPage(
       if (signal?.aborted) throw error;
       throw new FetchPageError('network');
     }
-    return { url, status, contentType, body: decodeBody(body, contentType) };
+    return { url, status, contentType, body };
   }
+}
+
+/**
+ * GETs a public HTML page. Throws UnsafeUrlError (blocked URL or redirect
+ * target) or FetchPageError (timeout, size, status, type, network).
+ */
+export async function fetchPublicPage(input: string | URL, options: FetchOptions = {}): Promise<FetchedPage> {
+  const { body, ...rest } = await fetchPublicResource(input, { ...options, types: HTML_TYPES, refusal: 'not_html' });
+  return { ...rest, body: decodeBody(body, rest.contentType) };
+}
+
+/** Raster formats accepted as images (SVG is not: it is a document, not pixels). */
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'] as const;
+
+/** GETs a public raster image (PNG, JPEG, WebP), e.g. the brand logo. Same protections as fetchPublicPage. */
+export async function fetchPublicImage(input: string | URL, options: FetchOptions = {}): Promise<FetchedResource> {
+  return fetchPublicResource(input, { ...options, types: IMAGE_TYPES, refusal: 'not_image', accept: 'image/png,image/jpeg,image/webp;q=0.9,*/*;q=0.1' });
 }

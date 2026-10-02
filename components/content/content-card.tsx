@@ -15,6 +15,9 @@ import { CONTENT_FORMAT_LABELS, OBJECTIVE_LABELS, type ContentFormat } from '@/l
 import type { ContentItemHistory, ContentVersionSummary } from '@/lib/content/repository';
 import { approvalBlockers, isApproved } from '@/lib/content/review';
 import type { ContentItem } from '@/lib/content/types';
+import { CreativePanel } from '@/components/creative/creative-panel';
+import type { PublishingReadiness } from '@/lib/creative/readiness';
+import type { CreativeView } from '@/lib/creative/types';
 import { DraftActions, type ServiceOption } from './draft-actions';
 import { formatPlannedDate, SCRIPT_LABELS, STATUS_LABELS } from './labels';
 import { ContentHistory, ReopenButton } from './review-actions';
@@ -51,6 +54,10 @@ export type ContentCardProps = {
   expanded: ContentItemHistory | null;
   /** This piece opened from the URL. */
   focusHref: string;
+  /** Its creative versions and "ready to publish" checklist. */
+  creatives: { supported: boolean; versions: CreativeView[]; readiness: PublishingReadiness };
+  /** The user may generate creatives and choose the version (every member). */
+  canGenerateCreative: boolean;
 };
 
 export function ContentCard(props: ContentCardProps) {
@@ -78,128 +85,146 @@ export function ContentCard(props: ContentCardProps) {
             Editado manualmente
           </span>
         )}
+        {props.creatives.readiness.ready && (
+          <span className="pill tone-success ready-tag">
+            <CheckCircle2 size={12} aria-hidden /> Pronto para publicação
+          </span>
+        )}
         <span className={`pill status-${item.status}`}>{STATUS_LABELS[item.status]}</span>
       </header>
 
-      <div className="content-card-body">
-        {FormatIcon && (
-          <span className={`content-format-icon ${format}`} aria-hidden>
-            <FormatIcon size={18} />
-          </span>
-        )}
-        <div className="content-card-text">
-          <h3 id={`content-${item.id}-title`}>{item.title}</h3>
-          {item.concept && <p className="content-concept">{item.concept}</p>}
-          <div className="content-tags">
-            {item.pillar && (
-              <span className="pill pillar-tag" style={pillarStyle(props.pillarIndex)}>
-                Pilar: {item.pillar}
+      <div className="content-card-main">
+        <CreativePanel
+          contentId={item.id}
+          format={format}
+          supported={props.creatives.supported}
+          versions={props.creatives.versions}
+          readiness={props.creatives.readiness}
+          canGenerate={props.canGenerateCreative}
+          canApprove={props.canApprove}
+        />
+        <div className="content-card-column">
+          <div className="content-card-body">
+            {FormatIcon && (
+              <span className={`content-format-icon ${format}`} aria-hidden>
+                <FormatIcon size={18} />
               </span>
             )}
-            {item.objective && <span className="pill">{OBJECTIVE_LABELS[item.objective]}</span>}
-            {serviceName && <span className="pill">Serviço: {serviceName}</span>}
-            {warnings.length > 0 && (
-              <span className="pill tone-warning">
-                <AlertTriangle size={12} aria-hidden /> {warnings.length} {warnings.length === 1 ? 'aviso' : 'avisos'}
-              </span>
-            )}
+            <div className="content-card-text">
+              <h3 id={`content-${item.id}-title`}>{item.title}</h3>
+              {item.concept && <p className="content-concept">{item.concept}</p>}
+              <div className="content-tags">
+                {item.pillar && (
+                  <span className="pill pillar-tag" style={pillarStyle(props.pillarIndex)}>
+                    Pilar: {item.pillar}
+                  </span>
+                )}
+                {item.objective && <span className="pill">{OBJECTIVE_LABELS[item.objective]}</span>}
+                {serviceName && <span className="pill">Serviço: {serviceName}</span>}
+                {warnings.length > 0 && (
+                  <span className="pill tone-warning">
+                    <AlertTriangle size={12} aria-hidden /> {warnings.length} {warnings.length === 1 ? 'aviso' : 'avisos'}
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
+
+          {hasDetails && (
+            <details className="content-details">
+              <summary>
+                Ver conteúdo completo <ChevronDown size={14} aria-hidden />
+              </summary>
+              <div className="content-details-body">
+                {item.topic && (
+                  <div className="content-text">
+                    <div className="label">Tema</div>
+                    <p>{item.topic}</p>
+                  </div>
+                )}
+                {item.script && (
+                  <div className="content-text">
+                    <div className="label">{SCRIPT_LABELS[format as ContentFormat] ?? 'Roteiro'}</div>
+                    <p className="pre">{item.script}</p>
+                  </div>
+                )}
+                {item.caption && (
+                  <div className="content-text">
+                    <div className="label">Legenda</div>
+                    <p className="pre">{item.caption}</p>
+                  </div>
+                )}
+                {item.cta && (
+                  <div className="content-text">
+                    <div className="label">CTA</div>
+                    <p>{item.cta}</p>
+                  </div>
+                )}
+                {item.visualBrief && (
+                  <div className="content-text">
+                    <div className="label">Direção visual</div>
+                    <p>{item.visualBrief}</p>
+                  </div>
+                )}
+                {warnings.length > 0 && (
+                  <div className="alert info" role="note">
+                    <strong>Avisos da validação</strong>
+                    <ul className="plain-list">
+                      {warnings.map((warning) => (
+                        <li key={warning}>{warning}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </details>
+          )}
+
+          {approved && item.approvedAt && (
+            <p className="approval-note">
+              <CheckCircle2 size={14} aria-hidden /> Aprovado{props.approverName ? ` por ${props.approverName}` : ''} em {formatDateTime(item.approvedAt)}
+            </p>
+          )}
+
+          {props.editable && (
+            <DraftActions
+              item={{
+                ...reviewed,
+                topic: item.topic,
+                concept: item.concept,
+                objective: item.objective,
+                serviceId: item.serviceId,
+                script: item.script,
+                caption: item.caption,
+                cta: item.cta,
+                visualBrief: item.visualBrief,
+              }}
+              regenerable={props.regenerable}
+              canApprove={props.canApprove}
+              blockers={props.canApprove ? approvalBlockers(item) : []}
+              pillars={props.pillars}
+              services={props.services}
+              ownService={props.ownService}
+              expanded={expanded}
+              fallbackHref={props.focusHref}
+            />
+          )}
+          {!props.editable && item.status === 'draft' && <p className="hint">Somente leitura.</p>}
+          {approved && (
+            <div className="content-actions">
+              {props.canApprove && item.status === 'approved' ? (
+                <div className="action-row">
+                  <ReopenButton item={reviewed} mounted={expanded} />
+                </div>
+              ) : (
+                <p className="hint">Conteúdo aprovado não é editado diretamente. Para alterar, um proprietário ou administrador precisa reabri-lo para revisão.</p>
+              )}
+            </div>
+          )}
+
+          <ContentHistory contentId={item.id} count={count} manualFields={manualFields} initial={props.expanded} fallbackHref={props.focusHref} />
         </div>
       </div>
-
-      {hasDetails && (
-        <details className="content-details">
-          <summary>
-            Ver conteúdo completo <ChevronDown size={14} aria-hidden />
-          </summary>
-          <div className="content-details-body">
-            {item.topic && (
-              <div className="content-text">
-                <div className="label">Tema</div>
-                <p>{item.topic}</p>
-              </div>
-            )}
-            {item.script && (
-              <div className="content-text">
-                <div className="label">{SCRIPT_LABELS[format as ContentFormat] ?? 'Roteiro'}</div>
-                <p className="pre">{item.script}</p>
-              </div>
-            )}
-            {item.caption && (
-              <div className="content-text">
-                <div className="label">Legenda</div>
-                <p className="pre">{item.caption}</p>
-              </div>
-            )}
-            {item.cta && (
-              <div className="content-text">
-                <div className="label">CTA</div>
-                <p>{item.cta}</p>
-              </div>
-            )}
-            {item.visualBrief && (
-              <div className="content-text">
-                <div className="label">Direção visual</div>
-                <p>{item.visualBrief}</p>
-              </div>
-            )}
-            {warnings.length > 0 && (
-              <div className="alert info" role="note">
-                <strong>Avisos da validação</strong>
-                <ul className="plain-list">
-                  {warnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        </details>
-      )}
-
-      {approved && item.approvedAt && (
-        <p className="approval-note">
-          <CheckCircle2 size={14} aria-hidden /> Aprovado{props.approverName ? ` por ${props.approverName}` : ''} em {formatDateTime(item.approvedAt)}
-        </p>
-      )}
-
-      {props.editable && (
-        <DraftActions
-          item={{
-            ...reviewed,
-            topic: item.topic,
-            concept: item.concept,
-            objective: item.objective,
-            serviceId: item.serviceId,
-            script: item.script,
-            caption: item.caption,
-            cta: item.cta,
-            visualBrief: item.visualBrief,
-          }}
-          regenerable={props.regenerable}
-          canApprove={props.canApprove}
-          blockers={props.canApprove ? approvalBlockers(item) : []}
-          pillars={props.pillars}
-          services={props.services}
-          ownService={props.ownService}
-          expanded={expanded}
-          fallbackHref={props.focusHref}
-        />
-      )}
-      {!props.editable && item.status === 'draft' && <p className="hint">Somente leitura.</p>}
-      {approved && (
-        <div className="content-actions">
-          {props.canApprove && item.status === 'approved' ? (
-            <div className="action-row">
-              <ReopenButton item={reviewed} mounted={expanded} />
-            </div>
-          ) : (
-            <p className="hint">Conteúdo aprovado não é editado diretamente. Para alterar, um proprietário ou administrador precisa reabri-lo para revisão.</p>
-          )}
-        </div>
-      )}
-
-      <ContentHistory contentId={item.id} count={count} manualFields={manualFields} initial={props.expanded} fallbackHref={props.focusHref} />
     </article>
   );
 }

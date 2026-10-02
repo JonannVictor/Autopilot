@@ -1,0 +1,742 @@
+// Creative Engine: presets and image sizes, image model catalog and cost, the
+// OpenAI image adapter (fake fetch), the image service records, the planner
+// (exact overlay text, claims, fallbacks, fingerprint), brief validation, the
+// image prompt, "ready to publish", the pipeline with fakes (success, failures,
+// retry, recompose), real composition with sharp + next/og, logo loading and
+// the limiter. No network, no model, no database, no cost.
+
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import sharp from 'sharp';
+import { describe, expect, it, vi } from 'vitest';
+import { AIError } from '@/lib/ai/errors';
+import type { AiGenerationRecord } from '@/lib/ai/generations';
+import { createGenerationLimiter } from '@/lib/ai/limiter';
+import { estimateImageCostUsd, findImageModel, IMAGE_MODEL_CATALOG, imageSizeError } from '@/lib/ai/image/models';
+import { createOpenAIImageProvider } from '@/lib/ai/image/providers/openai';
+import { createImageService, IMAGE_TASK } from '@/lib/ai/image/service';
+import type { ImageProvider, ImageRequest } from '@/lib/ai/image/types';
+import type { AIService } from '@/lib/ai/service';
+import { buildBrandContext, type BrandContextSource } from '@/lib/brand/context';
+import { EMPTY_BRAND_PROFILE } from '@/lib/brand/repository';
+import { composeCreative, headlineSize, readableOn } from '@/lib/creative/compose';
+import { creativeErrorCode, CreativeError, creativeErrorMessage } from '@/lib/creative/errors';
+import { loadLogo } from '@/lib/creative/logo';
+import { creativeFingerprint, planCreative, validBrandColors } from '@/lib/creative/planner';
+import { CREATIVE_PRESETS, presetForFormat } from '@/lib/creative/presets';
+import { buildBriefUserMessage, buildImagePrompt, IMAGE_PROMPT_RULES } from '@/lib/creative/prompt';
+import { publishingReadiness } from '@/lib/creative/readiness';
+import { isStaleGeneration, toCreative, type CreativeRow } from '@/lib/creative/repository';
+import type { BriefModelOutput } from '@/lib/creative/schema';
+import { recomposedBrief, runCreativeJob, type CreativeDeps, type CreativeJob } from '@/lib/creative/service';
+import { creativePaths, previewPathOf } from '@/lib/creative/storage';
+import type { CreativeBrief } from '@/lib/creative/types';
+import { validateBrief } from '@/lib/creative/validation';
+import { FetchPageError } from '@/lib/research/safe-fetch';
+
+// -----------------------------------------------------------------------------
+// Fixtures
+// -----------------------------------------------------------------------------
+
+const SOURCE: BrandContextSource = {
+  organization: { id: 'org-1', name: 'Clínica Bem Viver', segment: 'Estética', city: 'Recife', description: 'Estética facial e corporal.' },
+  profile: {
+    ...EMPTY_BRAND_PROFILE,
+    audience: 'Mulheres de 30 a 50 anos.',
+    toneOfVoice: 'Acolhedor',
+    forbiddenWords: ['milagre'],
+    colors: [
+      { hex: '#7C3AED', name: 'primária' },
+      { hex: '#fff', name: 'fundo' },
+      { hex: 'roxo', name: 'inválida' },
+    ],
+    logoUrl: 'https://bemviver.com.br/logo.png',
+  },
+  services: [{ id: 's1', name: 'Limpeza de pele', description: null, price: 150, active: true }],
+  settings: { autonomy_level: 'assisted', posting_frequency: { posts: 3, stories: 4, reels: 1 } },
+};
+const context = (profile: Partial<BrandContextSource['profile']> = {}) => buildBrandContext({ ...SOURCE, profile: { ...SOURCE.profile, ...profile } });
+
+const POST: { format: string; title: string; cta: string | null } = { format: 'post', title: 'Pele bonita começa com rotina', cta: 'Agende pelo direct' };
+
+const MODEL_BRIEF: BriefModelOutput = {
+  visual_concept: 'A calm skincare ritual at a bright clinic.',
+  subject: 'Hands applying a gentle facial cream.',
+  environment: 'Minimal treatment room with plants.',
+  composition: 'Subject in the upper half, calm lower third.',
+  mood: 'Serene and welcoming',
+  lighting: 'Soft window light, golden hour.',
+  style: 'Photographic',
+  color_palette: ['#7c3aed', '#123456'],
+  text_overlay: 'headline_cta',
+  text_position: 'bottom',
+  typography_guidance: 'Título em destaque, alto contraste.',
+  logo_usage: 'corner',
+  negative_constraints: ['cluttered background', 'price tag of 50%'],
+};
+
+const plan = (overrides: Partial<typeof POST> = {}, profile: Partial<BrandContextSource['profile']> = {}) => planCreative({ ...POST, ...overrides }, context(profile));
+const brief = (output: Partial<BriefModelOutput> = {}, p = plan()) => validateBrief({ ...MODEL_BRIEF, ...output }, p, context());
+
+// -----------------------------------------------------------------------------
+// Presets and image models
+// -----------------------------------------------------------------------------
+
+describe('presets and image models', () => {
+  it('every preset is a size the Images API accepts, in the Instagram ratios', () => {
+    for (const preset of Object.values(CREATIVE_PRESETS)) {
+      expect(imageSizeError(preset), preset.id).toBeNull();
+      const ratio = preset.width / preset.height;
+      expect(ratio, preset.id).toBeCloseTo(preset.aspectRatio === '4:5' ? 0.8 : 0.5625, 3);
+    }
+    expect(CREATIVE_PRESETS.feed_portrait).toMatchObject({ width: 1024, height: 1280 });
+    expect(CREATIVE_PRESETS.story).toMatchObject({ width: 1008, height: 1792 });
+    expect(CREATIVE_PRESETS.reel_cover).toMatchObject({ width: 1008, height: 1792 });
+  });
+
+  it('maps formats to presets; carousel has none (incompatible format)', () => {
+    expect(presetForFormat('post')?.id).toBe('feed_portrait');
+    expect(presetForFormat('story')?.id).toBe('story');
+    expect(presetForFormat('reel')?.id).toBe('reel_cover');
+    expect(presetForFormat('carousel')).toBeNull();
+    expect(() => planCreative({ format: 'carousel', title: 'x', cta: null }, context())).toThrow(CreativeError);
+  });
+
+  it('rejects sizes the Images API does not accept', () => {
+    expect(imageSizeError({ width: 1080, height: 1350 })).toMatch(/multiples of 16/);
+    expect(imageSizeError({ width: 512, height: 512 })).toMatch(/total pixels/);
+    expect(imageSizeError({ width: 1024, height: 3840 })).toMatch(/1:3/);
+    expect(imageSizeError({ width: 4096, height: 2048 })).toMatch(/3840/);
+  });
+
+  it('knows the documented models and prices them per token', () => {
+    expect(IMAGE_MODEL_CATALOG.map((model) => model.id)).toEqual(['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst']);
+    expect(findImageModel('gpt-image-2.5-flare-2026-09-08')?.id).toBe('gpt-image-2.5-flare');
+    // 1,000 text in ($5/M) + 0 image in + 4,000 out ($30/M) = 0.005 + 0.12
+    expect(estimateImageCostUsd('gpt-image-2.5-flare', { textInputTokens: 1000, imageInputTokens: 0, outputTokens: 4000 })).toBe(0.125);
+    expect(estimateImageCostUsd('unknown-model', { textInputTokens: 1, imageInputTokens: 0, outputTokens: 1 })).toBeNull();
+    expect(estimateImageCostUsd('gpt-image-2.5-flare', null)).toBeNull();
+  });
+});
+
+// -----------------------------------------------------------------------------
+// OpenAI image adapter and image service
+// -----------------------------------------------------------------------------
+
+const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+
+function jsonResponse(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+describe('OpenAI image adapter (fake fetch)', () => {
+  const request: ImageRequest = { model: 'gpt-image-2.5-flare', prompt: 'A plant.', size: { width: 1024, height: 1280 }, quality: 'medium' };
+
+  it('calls the Images API with the documented body and decodes the image', async () => {
+    const fetchImpl = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () =>
+      jsonResponse(200, {
+        output_format: 'jpeg',
+        data: [{ b64_json: PNG_1PX.toString('base64') }],
+        usage: { input_tokens: 60, output_tokens: 4160, input_tokens_details: { text_tokens: 60, image_tokens: 0 } },
+      }),
+    );
+    const provider = createOpenAIImageProvider({ apiKey: 'sk-test', fetchImpl });
+    const result = await provider.generateImage(request);
+
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('https://api.openai.com/v1/images/generations');
+    expect((init.headers as Record<string, string>).authorization).toBe('Bearer sk-test');
+    expect(JSON.parse(String(init.body))).toEqual({
+      model: 'gpt-image-2.5-flare',
+      prompt: 'A plant.',
+      size: '1024x1280',
+      quality: 'medium',
+      output_format: 'jpeg',
+      output_compression: 95,
+      n: 1,
+    });
+    expect(result.image.equals(PNG_1PX)).toBe(true);
+    expect(result.mimeType).toBe('image/jpeg');
+    expect(result.usage).toEqual({ textInputTokens: 60, imageInputTokens: 0, outputTokens: 4160 });
+    // The key is never a property of the adapter.
+    expect(JSON.stringify(provider)).not.toContain('sk-test');
+  });
+
+  it('maps provider failures to AIError codes', async () => {
+    const run = (status: number, body: unknown) =>
+      createOpenAIImageProvider({ apiKey: 'k', fetchImpl: async () => jsonResponse(status, body) }).generateImage(request);
+    await expect(run(400, { error: { code: 'moderation_blocked', message: 'blocked' } })).rejects.toMatchObject({ code: 'refused' });
+    await expect(run(401, { error: { code: 'invalid_api_key' } })).rejects.toMatchObject({ code: 'not_configured' });
+    await expect(run(429, { error: { code: 'rate_limit_exceeded' } })).rejects.toMatchObject({ code: 'rate_limited' });
+    await expect(run(500, {})).rejects.toMatchObject({ code: 'provider_error' });
+    await expect(run(200, { data: [] })).rejects.toMatchObject({ code: 'invalid_output' });
+  });
+});
+
+function fakeImageProvider(behavior: Buffer | Error = PNG_1PX): ImageProvider & { calls: ImageRequest[] } {
+  const calls: ImageRequest[] = [];
+  return {
+    id: 'openai',
+    calls,
+    async generateImage(request) {
+      calls.push(request);
+      if (behavior instanceof Error) throw behavior;
+      return { image: behavior, mimeType: 'image/jpeg', model: request.model, usage: { textInputTokens: 100, imageInputTokens: 0, outputTokens: 1000 } };
+    },
+  };
+}
+
+describe('image service', () => {
+  const context0 = { organizationId: 'org-1', userId: 'user-1', feature: 'creative_generation', metadata: { creative_id: 'c1' } };
+
+  it('routes standard → flare (medium) and high → sunburst (high), and records each call with its cost', async () => {
+    const records: AiGenerationRecord[] = [];
+    const provider = fakeImageProvider();
+    const service = createImageService({ providers: [provider], recorder: { record: (entry) => void records.push(entry) } });
+
+    const standard = await service.generate({ purpose: 'standard', prompt: 'p', size: { width: 1024, height: 1280 }, context: context0 });
+    const high = await service.generate({ purpose: 'high', prompt: 'p', size: { width: 1008, height: 1792 }, context: context0 });
+
+    expect(provider.calls.map((call) => [call.model, call.quality])).toEqual([
+      ['gpt-image-2.5-flare', 'medium'],
+      ['gpt-image-2.5-sunburst', 'high'],
+    ]);
+    expect(standard.costUsd).toBe(0.0305);
+    expect(high.model).toBe('gpt-image-2.5-sunburst');
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({
+      task: IMAGE_TASK,
+      feature: 'creative_generation',
+      provider: 'openai',
+      model: 'gpt-image-2.5-flare',
+      status: 'success',
+      costUsd: 0.0305,
+      usage: { inputTokens: 100, outputTokens: 1000 },
+      metadata: { creative_id: 'c1', size: '1024x1280', quality: 'medium', purpose: 'standard' },
+    });
+  });
+
+  it('records failures and refuses without a provider or with an invalid size', async () => {
+    const records: AiGenerationRecord[] = [];
+    const failing = createImageService({ providers: [fakeImageProvider(new AIError('refused'))], recorder: { record: (entry) => void records.push(entry) } });
+    await expect(failing.generate({ purpose: 'standard', prompt: 'p', size: { width: 1024, height: 1280 }, context: context0 })).rejects.toMatchObject({ code: 'refused' });
+    expect(records[0]).toMatchObject({ status: 'error', errorCode: 'refused', costUsd: null });
+
+    const none = createImageService({ providers: [] });
+    expect(none.plan('standard')).toBeNull();
+    await expect(none.generate({ purpose: 'standard', prompt: 'p', size: { width: 1024, height: 1280 }, context: context0 })).rejects.toMatchObject({
+      code: 'no_provider_available',
+    });
+    const service = createImageService({ providers: [fakeImageProvider()] });
+    await expect(service.generate({ purpose: 'standard', prompt: 'p', size: { width: 1000, height: 1250 }, context: context0 })).rejects.toThrow(/Invalid image size/);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Planner, brief validation, prompts
+// -----------------------------------------------------------------------------
+
+describe('creative planner', () => {
+  it('uses the content text verbatim, the valid brand colors and the logo', () => {
+    const result = plan();
+    expect(result).toMatchObject({ preset: 'feed_portrait', width: 1024, height: 1280, aspectRatio: '4:5', logoUrl: 'https://bemviver.com.br/logo.png' });
+    expect(result.overlay).toEqual({ headline: 'Pele bonita começa com rotina', cta: 'Agende pelo direct' });
+    expect(result.brandColors).toEqual(['#7c3aed', '#ffffff']);
+    expect(result.fallbacks).toEqual([]);
+    expect(validBrandColors([{ hex: '#ABC' }, { hex: 'nope' }, { hex: '#abc' }])).toEqual(['#aabbcc']);
+  });
+
+  it('never draws a commercial claim the Brand Brain does not state (price, phone, promotion…)', () => {
+    const priced = plan({ title: 'Limpeza de pele por R$ 99 só hoje', cta: 'Ligue (81) 99999-0000' });
+    expect(priced.overlay).toEqual({ headline: null, cta: null });
+    expect(priced.fallbacks).toEqual(expect.arrayContaining(['headline_claim_removed', 'cta_claim_removed']));
+    // The price the Brand Brain states is allowed.
+    expect(plan({ title: 'Limpeza de pele por R$ 150' }).overlay.headline).toBe('Limpeza de pele por R$ 150');
+  });
+
+  it('records neutral fallbacks: no colors, no logo, long text, emoji', () => {
+    const bare = plan({}, { colors: [], logoUrl: null });
+    expect(bare.brandColors).toEqual([]);
+    expect(bare.logoUrl).toBeNull();
+    expect(bare.fallbacks).toEqual(['brand_colors_missing', 'logo_missing']);
+
+    expect(plan({ title: 'x'.repeat(91) }).fallbacks).toContain('headline_too_long');
+    expect(plan({ cta: 'y'.repeat(49) }).overlay.cta).toBeNull();
+    const emoji = plan({ title: 'Pele bonita ✨ começa hoje' });
+    expect(emoji.overlay.headline).toBe('Pele bonita começa hoje');
+    expect(emoji.fallbacks).toContain('headline_emoji_removed');
+  });
+
+  it('fingerprints the text on the image (format, title, CTA)', () => {
+    const base = creativeFingerprint(POST);
+    expect(base).toMatch(/^[0-9a-f]{32}$/);
+    expect(creativeFingerprint({ ...POST, title: ` ${POST.title}  ` })).toBe(base);
+    expect(creativeFingerprint({ ...POST, title: 'Outro título' })).not.toBe(base);
+    expect(creativeFingerprint({ ...POST, cta: null })).not.toBe(base);
+    expect(creativeFingerprint({ ...POST, format: 'story' })).not.toBe(base);
+  });
+});
+
+describe('brief validation', () => {
+  it('keeps closed sets, brand colors only and the exact overlay text', () => {
+    const result = brief();
+    expect(result).toMatchObject({
+      version: 1,
+      format: 'post',
+      preset: 'feed_portrait',
+      style: 'photographic',
+      colorPalette: ['#7c3aed'],
+      textOverlay: { mode: 'headline_cta', position: 'bottom', headline: 'Pele bonita começa com rotina', cta: 'Agende pelo direct' },
+      logoUsage: 'corner',
+      negativeConstraints: ['cluttered background'],
+    });
+    expect(result.warnings).toContain('color_palette: cores fora do Brand Brain ignoradas');
+    // "golden hour" is lighting, not a schedule.
+    expect(result.lighting).toBe('Soft window light, golden hour.');
+  });
+
+  it('removes sentences that could put text, numbers or offers in the image', () => {
+    const result = brief({
+      visual_concept: 'A calm ritual. A sign reading 50% off on the wall. Big headline at the top.',
+      environment: 'Clinic at R$ 99 per session.',
+      mood: 'Miracle results',
+    });
+    expect(result.visualConcept).toBe('A calm ritual.');
+    expect(result.environment).toBe('A simple setting coherent with the subject');
+    expect(result.warnings.join(' ')).toMatch(/visual_concept: 2 frases removidas/);
+    // Brand Brain forbidden word ("milagre") is matched in Portuguese text.
+    expect(brief({ mood: 'Um milagre de calma' }).mood).toBe('Warm and professional');
+    expect(brief({ style: '3D render', subject: 'A 3D render of a cream jar.' }).subject).toBe('A 3D render of a cream jar.');
+  });
+
+  it('never asks for text the plan does not have, nor a logo the brand does not have', () => {
+    expect(brief({ text_overlay: 'headline_cta' }, plan({ cta: null })).textOverlay).toMatchObject({ mode: 'headline', cta: null });
+    expect(brief({ text_overlay: 'headline' }, plan({ title: 'R$ 10 de desconto' })).textOverlay).toMatchObject({ mode: 'none', headline: null });
+    expect(brief({}, plan({}, { logoUrl: null })).logoUsage).toBe('none');
+    expect(brief({ color_palette: [] }, plan({}, { colors: [] })).colorPalette).toEqual([]);
+    expect(brief({ text_position: 'TOP' }).textOverlay.position).toBe('top');
+  });
+
+  it('the concept and the subject stand in for each other; without both the brief fails', () => {
+    const noSubject = brief({ subject: 'Price tag with 20% off.' });
+    expect(noSubject.subject).toBe(noSubject.visualConcept);
+    expect(noSubject.warnings).toContain('subject: substituído pelo conceito');
+    expect(() => brief({ visual_concept: 'A sign with 50% off.', subject: 'Price tag with 20% off.' })).toThrow(CreativeError);
+  });
+
+  it('keeps a scene that only mentions the frame ratio or the reserved text area (real answer that used to fail)', () => {
+    // Answer of the model (2026-10-02, live run) whose only concept sentence ended with a text-area clause.
+    const real = brief({
+      visual_concept:
+        'A clean business process scene that suggests diagnosing an operational problem before defining software scope, using three blank checklist-style panels to represent routine, difficulty point, and key need, with a calm corporate feel and room for a headline overlay.',
+      subject: 'Three blank memo cards or floating panels arranged as a simple checklist concept, with subtle office props around them.',
+      composition: 'Vertical 4:5 framing, subject centered in the lower half, with a clean open area in the top portion reserved for the headline; balanced, editorial layout.',
+      environment: 'Neutral office-style background with soft desk elements, muted surfaces, and enough empty space for later text overlay.',
+    });
+    expect(real.visualConcept).toBe(
+      'A clean business process scene that suggests diagnosing an operational problem before defining software scope, using three blank checklist-style panels to represent routine, difficulty point, and key need, with a calm corporate feel.',
+    );
+    expect(real.composition).toBe('Vertical framing, subject centered in the lower half, with a clean open area in the top portion kept calm; balanced, editorial layout.');
+    expect(real.environment).toBe('Neutral office-style background with soft desk elements, muted surfaces.');
+    const prompt = buildImagePrompt(real);
+    expect(prompt).not.toMatch(/headline|room for|4:5 framing/i);
+    // A real request for text in the scene is still removed.
+    expect(brief({ composition: 'Subject centered. A big headline in bold letters at the top.' }).composition).toBe('Subject centered.');
+  });
+});
+
+describe('prompts', () => {
+  it('builds the image prompt only from the validated brief, with the no-text rules and the text band', () => {
+    const prompt = buildImagePrompt(brief());
+    for (const rule of IMAGE_PROMPT_RULES) expect(prompt).toContain(rule);
+    expect(prompt).toContain('vertical 4:5 frame');
+    expect(prompt).toContain('64% to 95% of the height');
+    expect(prompt).toContain('#7c3aed');
+    // The exact text is applied afterwards: the image model never receives it.
+    expect(prompt).not.toContain('Pele bonita');
+    expect(prompt).not.toContain('Agende');
+
+    const story = buildImagePrompt(validateBrief({ ...MODEL_BRIEF, text_position: 'top' }, planCreative({ ...POST, format: 'story' }, context()), context()));
+    expect(story).toContain('vertical 9:16 frame');
+    expect(story).toContain('14% to 40% of the height');
+  });
+
+  it('marks the inputs of the brief prompt as data', () => {
+    const message = buildBriefUserMessage({
+      context: context(),
+      plan: plan(),
+      content: { format: 'post', pillar: 'Educação', objective: 'authority', topic: 't', concept: 'c', title: POST.title, caption: 'x'.repeat(2000), script: null, cta: POST.cta, visualBrief: null, serviceName: null },
+    });
+    expect(message).toContain('<brand_context>');
+    expect(message).toContain('"hasLogo": true');
+    expect(message).toMatch(/x{700}…/);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Ready to publish
+// -----------------------------------------------------------------------------
+
+describe('publishing readiness', () => {
+  const fingerprint = creativeFingerprint(POST);
+  const approvedCreative = { status: 'approved' as const, sourceFingerprint: fingerprint };
+
+  it('content approved + current creative approved (same text) = ready', () => {
+    const result = publishingReadiness({ contentStatus: 'approved', contentFingerprint: fingerprint, creative: approvedCreative });
+    expect(result.ready).toBe(true);
+    expect(result.missing).toEqual([]);
+    expect(publishingReadiness({ contentStatus: 'scheduled', contentFingerprint: fingerprint, creative: approvedCreative }).ready).toBe(true);
+  });
+
+  it('content not approved = not ready', () => {
+    const result = publishingReadiness({ contentStatus: 'draft', contentFingerprint: fingerprint, creative: approvedCreative });
+    expect(result.ready).toBe(false);
+    expect(result.missing).toEqual(['Aprovar o conteúdo (texto)']);
+  });
+
+  it('creative not approved (or missing, or out of date) = not ready', () => {
+    expect(publishingReadiness({ contentStatus: 'approved', contentFingerprint: fingerprint, creative: { status: 'ready', sourceFingerprint: fingerprint } }).missing).toEqual([
+      'Aprovar o criativo atual',
+    ]);
+    expect(publishingReadiness({ contentStatus: 'approved', contentFingerprint: fingerprint, creative: null }).missing).toEqual(['Gerar e aprovar um criativo']);
+    expect(publishingReadiness({ contentStatus: 'approved', contentFingerprint: 'other', creative: approvedCreative }).missing).toEqual([
+      'Recompor o criativo com o texto atual do conteúdo',
+    ]);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Pipeline with fakes
+// -----------------------------------------------------------------------------
+
+function fakeAI(output: BriefModelOutput | Error = MODEL_BRIEF): AIService & { calls: number } {
+  const service = {
+    calls: 0,
+    plan: () => ({ task: 'creative_brief' as const, complexity: 'standard' as const, candidates: [], unavailable: [] }),
+    async generateStructured() {
+      service.calls++;
+      if (output instanceof Error) throw output;
+      return { output, provider: 'openai' as const, model: 'gpt-6-luna', requestedModel: 'gpt-6-luna', usage: null, costUsd: 0.0005, attempts: [] };
+    },
+  };
+  return service as unknown as AIService & { calls: number };
+}
+
+const COMPOSED = { final: Buffer.from('final'), base: Buffer.from('base'), preview: Buffer.from('preview'), width: 1024, height: 1280, byteSize: 5 };
+
+function deps(overrides: Partial<CreativeDeps> = {}) {
+  const store = { complete: vi.fn(async () => undefined), fail: vi.fn(async () => undefined) };
+  const files = { upload: vi.fn(async () => undefined), download: vi.fn(async () => Buffer.from('stored-base')), remove: vi.fn(async () => undefined) };
+  const images = createImageService({ providers: [fakeImageProvider()] });
+  const all: CreativeDeps = {
+    ai: fakeAI(),
+    images,
+    store,
+    files,
+    loadLogo: vi.fn(async () => ({ ok: true as const, image: Buffer.from('logo') })),
+    compose: vi.fn(async () => COMPOSED),
+    ...overrides,
+  };
+  return { deps: all, store: (overrides.store ?? store) as typeof store, files: (overrides.files ?? files) as typeof files };
+}
+
+const JOB: CreativeJob = {
+  creative: { id: '11111111-1111-4111-8111-111111111111', organizationId: 'org-1', contentId: 'content-1', version: 2 },
+  plan: plan(),
+  context: context(),
+  content: { format: 'post', pillar: 'Educação', objective: 'authority', topic: 't', concept: 'c', title: POST.title, caption: 'legenda', script: null, cta: POST.cta, visualBrief: null, serviceName: null },
+  quality: 'standard',
+  userId: 'user-1',
+};
+
+describe('creative pipeline', () => {
+  it('brief → image → logo → compose → storage → ready, with tenant paths, cost and fingerprint', async () => {
+    const { deps: d, store, files } = deps();
+    const result = await runCreativeJob(JOB, d);
+
+    expect(result).toEqual({ status: 'ready', costUsd: 0.031 });
+    const paths = creativePaths({ organizationId: 'org-1', contentId: 'content-1', version: 2, id: JOB.creative.id });
+    expect(paths.final).toBe(`org-1/content-1/v2-${JOB.creative.id}.jpg`);
+    expect(paths.base).toBe(`org-1/content-1/v2-${JOB.creative.id}-base.jpg`);
+    expect(previewPathOf(paths.final)).toBe(paths.preview);
+    expect(files.upload).toHaveBeenCalledWith(paths, COMPOSED);
+    expect(d.compose).toHaveBeenCalledWith(expect.objectContaining({ image: PNG_1PX, logo: Buffer.from('logo') }));
+    const [creativeArg, done] = store.complete.mock.calls[0] as unknown as [unknown, Record<string, unknown>];
+    expect(creativeArg).toEqual(JOB.creative);
+    expect(done).toMatchObject({
+      storagePath: paths.final,
+      baseStoragePath: paths.base,
+      provider: 'openai',
+      model: 'gpt-image-2.5-flare',
+      quality: 'medium',
+      costUsd: 0.031,
+      sourceFingerprint: JOB.plan.fingerprint,
+      briefVersion: 1,
+      fallbacks: [],
+    });
+    expect(done.prompt).toContain('Absolutely no text');
+    expect(store.fail).not.toHaveBeenCalled();
+  });
+
+  it('a logo that cannot be loaded never blocks the generation: recorded as a fallback', async () => {
+    const { deps: d, store } = deps({ loadLogo: vi.fn(async () => ({ ok: false as const, fallback: 'logo_unavailable' as const })) });
+    expect((await runCreativeJob(JOB, d)).status).toBe('ready');
+    const done = (store.complete.mock.calls[0] as unknown as [unknown, { fallbacks: string[]; brief: CreativeBrief }])[1];
+    expect(done.fallbacks).toEqual(['logo_unavailable']);
+    expect(done.brief.logoUsage).toBe('none');
+    expect(d.compose).toHaveBeenCalledWith(expect.objectContaining({ logo: null }));
+  });
+
+  it('a failed image is recorded with its code and what was already spent; nothing is uploaded', async () => {
+    const { deps: d, store, files } = deps({ images: createImageService({ providers: [fakeImageProvider(new AIError('provider_error'))] }) });
+    expect(await runCreativeJob(JOB, d)).toEqual({ status: 'failed', errorCode: 'image_failed' });
+    expect(files.upload).not.toHaveBeenCalled();
+    expect(store.fail).toHaveBeenCalledWith(JOB.creative.id, expect.objectContaining({ errorCode: 'image_failed', costUsd: 0.0005 }));
+    expect((store.fail.mock.calls[0] as unknown as [string, { prompt: string | null }])[1].prompt).toContain('Absolutely no text');
+  });
+
+  it('maps refusals, brief failures and storage failures; removes uploaded files when saving fails', async () => {
+    const refused = deps({ images: createImageService({ providers: [fakeImageProvider(new AIError('refused'))] }) });
+    expect(await runCreativeJob(JOB, refused.deps)).toEqual({ status: 'failed', errorCode: 'refused' });
+
+    const briefFailed = deps({ ai: fakeAI(new AIError('all_providers_failed', { attempts: [{ provider: 'openai', model: 'x', code: 'invalid_output' }] })) });
+    expect(await runCreativeJob(JOB, briefFailed.deps)).toEqual({ status: 'failed', errorCode: 'brief_failed' });
+
+    const uploadFailed = deps({ files: { upload: vi.fn(async () => Promise.reject(new Error('storage down'))), download: vi.fn(), remove: vi.fn(async () => undefined) } });
+    expect(await runCreativeJob(JOB, uploadFailed.deps)).toEqual({ status: 'failed', errorCode: 'storage_failed' });
+    expect(uploadFailed.files.remove).not.toHaveBeenCalled();
+
+    const completeFailed = deps({ store: { complete: vi.fn(async () => Promise.reject(new Error('db down'))), fail: vi.fn(async () => undefined) } });
+    expect(await runCreativeJob(JOB, completeFailed.deps)).toEqual({ status: 'failed', errorCode: 'storage_failed' });
+    expect(completeFailed.files.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops at its deadline and records a timeout', async () => {
+    const controller = new AbortController();
+    controller.abort(new DOMException('deadline', 'TimeoutError'));
+    const { deps: d, store } = deps({ signal: controller.signal, ai: fakeAI(Object.assign(new Error('aborted'), { name: 'AbortError' })) });
+    expect(await runCreativeJob(JOB, d)).toEqual({ status: 'failed', errorCode: 'timeout' });
+    expect(store.fail).toHaveBeenCalledWith(JOB.creative.id, expect.objectContaining({ errorCode: 'timeout' }));
+  });
+
+  it('retry after a failure is a new run of the same pipeline (a new version), which can succeed', async () => {
+    const failing = deps({ images: createImageService({ providers: [fakeImageProvider(new AIError('timeout'))] }) });
+    expect((await runCreativeJob(JOB, failing.deps)).status).toBe('failed');
+    const retry = deps();
+    expect((await runCreativeJob({ ...JOB, creative: { ...JOB.creative, version: 3 } }, retry.deps)).status).toBe('ready');
+    expect((retry.store.complete.mock.calls[0] as unknown as [unknown, { storagePath: string }])[1].storagePath).toContain('/v3-');
+  });
+
+  it('recompose reuses the base image and brief with the current text: no model call, no image cost', async () => {
+    const ai = fakeAI();
+    const provider = fakeImageProvider();
+    const sourceBrief = brief();
+    const { deps: d, store, files } = deps({ ai, images: createImageService({ providers: [provider] }) });
+    const newPlan = plan({ title: 'Rotina noturna simples' });
+    const result = await runCreativeJob(
+      {
+        ...JOB,
+        plan: newPlan,
+        source: { id: 'source-id', version: 1, baseStoragePath: 'org-1/content-1/v1-source-id-base.jpg', brief: sourceBrief, provider: 'openai', model: 'gpt-image-2.5-flare', quality: 'medium' },
+      },
+      d,
+    );
+    expect(result).toEqual({ status: 'ready', costUsd: 0 });
+    expect(ai.calls).toBe(0);
+    expect(provider.calls).toHaveLength(0);
+    expect(files.download).toHaveBeenCalledWith('org-1/content-1/v1-source-id-base.jpg');
+    const done = (store.complete.mock.calls[0] as unknown as [unknown, { brief: CreativeBrief; prompt: string | null; sourceFingerprint: string; model: string }])[1];
+    expect(done.brief.textOverlay.headline).toBe('Rotina noturna simples');
+    expect(done.brief.recomposedFrom).toEqual({ creativeId: 'source-id', version: 1 });
+    expect(done.prompt).toBeNull();
+    expect(done.model).toBe('gpt-image-2.5-flare');
+    expect(done.sourceFingerprint).toBe(newPlan.fingerprint);
+
+    expect(recomposedBrief(sourceBrief, plan({ cta: null }), { id: 'x', version: 1 }).textOverlay).toMatchObject({ mode: 'headline', cta: null });
+    const noSource = deps();
+    expect(await runCreativeJob({ ...JOB, source: { id: 's', version: 1, baseStoragePath: null, brief: null, provider: null, model: null, quality: null } }, noSource.deps)).toEqual({
+      status: 'failed',
+      errorCode: 'not_recomposable',
+    });
+  });
+
+  it('error codes and messages', () => {
+    expect(creativeErrorCode(new AIError('no_provider_available'), 'image')).toBe('not_configured');
+    expect(creativeErrorCode(new AIError('rate_limited'), 'image')).toBe('busy');
+    expect(creativeErrorCode(new Error('x'), 'compose')).toBe('compose_failed');
+    expect(creativeErrorMessage('nonsense')).toBe(creativeErrorMessage('unexpected'));
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Rows
+// -----------------------------------------------------------------------------
+
+describe('creative rows', () => {
+  const row: CreativeRow = {
+    id: 'c1',
+    organization_id: 'org-1',
+    content_id: 'content-1',
+    version: 1,
+    status: 'generating',
+    is_current: false,
+    preset: 'feed_portrait',
+    width: null,
+    height: null,
+    mime_type: null,
+    storage_path: null,
+    base_storage_path: null,
+    byte_size: null,
+    provider: null,
+    model: null,
+    quality: null,
+    prompt: null,
+    brief: { not: 'a brief' },
+    brief_version: null,
+    cost_usd: '0.031000' as unknown as number,
+    duration_ms: null,
+    error_code: null,
+    fallbacks: [],
+    source_fingerprint: null,
+    approved_by: null,
+    approved_at: null,
+    created_by: null,
+    created_at: new Date(Date.now() - 9 * 60 * 1000).toISOString(),
+    updated_at: new Date().toISOString(),
+    completed_at: null,
+  };
+
+  it('parses tolerantly (numeric cost as string, malformed brief) and detects dead generations', () => {
+    const creative = toCreative(row);
+    expect(creative.costUsd).toBe(0.031);
+    expect(creative.brief).toBeNull();
+    expect(isStaleGeneration(creative)).toBe(true);
+    expect(isStaleGeneration({ status: 'generating', createdAt: new Date().toISOString() })).toBe(false);
+    expect(isStaleGeneration({ status: 'ready', createdAt: row.created_at })).toBe(false);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Composition (real sharp + next/og) and logo
+// -----------------------------------------------------------------------------
+
+async function solid(width: number, height: number, color: string, format: 'jpeg' | 'png' = 'jpeg', alpha = false) {
+  const image = sharp({ create: { width, height, channels: alpha ? 4 : 3, background: alpha ? { r: 20, g: 20, b: 20, alpha: 0 } : color } });
+  if (alpha) {
+    const mark = await sharp({ create: { width: Math.round(width / 2), height: Math.round(height / 2), channels: 4, background: color } }).png().toBuffer();
+    return image.composite([{ input: mark, left: Math.round(width / 4), top: Math.round(height / 4) }]).png().toBuffer();
+  }
+  return format === 'png' ? image.png().toBuffer() : image.jpeg().toBuffer();
+}
+
+describe('composition', () => {
+  it('produces an sRGB JPEG at the preset size, a JPEG base and a small preview, with text and a real logo', async () => {
+    const generated = await solid(1024, 1280, '#3b82f6');
+    const logo = await solid(400, 160, '#111111', 'png', true);
+    const result = await composeCreative({ image: generated, brief: brief(), logo });
+
+    const final = await sharp(result.final).metadata();
+    expect(final).toMatchObject({ format: 'jpeg', width: 1024, height: 1280, space: 'srgb' });
+    expect(final.icc).toBeDefined();
+    expect(result.byteSize).toBe(result.final.length);
+    expect(await sharp(result.base).metadata()).toMatchObject({ format: 'jpeg', width: 1024, height: 1280 });
+    expect(await sharp(result.preview).metadata()).toMatchObject({ format: 'jpeg', width: 540 });
+
+    // Text and logo changed the image: the final is not the base.
+    const [baseStats, finalStats] = await Promise.all([sharp(result.base).stats(), sharp(result.final).stats()]);
+    expect(Math.abs(baseStats.channels[2].mean - finalStats.channels[2].mean)).toBeGreaterThan(1);
+  }, 30_000);
+
+  it('resizes any generated size to the preset (story) and works without text or logo', async () => {
+    const generated = await solid(900, 1600, '#10b981', 'png');
+    const storyPlan = planCreative({ format: 'story', title: 'x'.repeat(95), cta: null }, context({ logoUrl: null }));
+    const result = await composeCreative({ image: generated, brief: validateBrief(MODEL_BRIEF, storyPlan, context()), logo: null });
+    expect(await sharp(result.final).metadata()).toMatchObject({ format: 'jpeg', width: 1008, height: 1792 });
+  }, 30_000);
+
+  it('picks readable text colors and smaller type for longer headlines', () => {
+    expect(readableOn('#ffffff')).toBe('#0b0b0e');
+    expect(readableOn('#1e1b4b')).toBe('#ffffff');
+    expect(headlineSize('Curto', 1000)).toBeGreaterThan(headlineSize('x'.repeat(80), 1000));
+  });
+});
+
+describe('logo loading', () => {
+  it('accepts a real raster image and records why a logo is skipped otherwise', async () => {
+    const png = await solid(120, 60, '#000000', 'png');
+    expect(await loadLogo('https://x.com.br/logo.png', { fetchLogo: async () => ({ body: png }) })).toMatchObject({ ok: true });
+    expect(await loadLogo('https://x.com.br/logo.svg', { fetchLogo: async () => Promise.reject(new FetchPageError('not_image')) })).toEqual({
+      ok: false,
+      fallback: 'logo_unsupported',
+    });
+    expect(await loadLogo('https://x.com.br/logo.png', { fetchLogo: async () => Promise.reject(new FetchPageError('timeout')) })).toEqual({
+      ok: false,
+      fallback: 'logo_unavailable',
+    });
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"><rect width="100" height="40"/></svg>');
+    expect(await loadLogo('https://x.com.br/logo', { fetchLogo: async () => ({ body: svg }) })).toEqual({ ok: false, fallback: 'logo_unsupported' });
+    expect(await loadLogo('https://x.com.br/logo', { fetchLogo: async () => ({ body: Buffer.from('not an image') }) })).toEqual({ ok: false, fallback: 'logo_unsupported' });
+    const tiny = await solid(8, 8, '#000000', 'png');
+    expect(await loadLogo('https://x.com.br/logo', { fetchLogo: async () => ({ body: tiny }) })).toEqual({ ok: false, fallback: 'logo_unsupported' });
+  });
+
+  it('a private address is never fetched (SSRF protection of the shared fetcher)', async () => {
+    expect(await loadLogo('http://127.0.0.1/logo.png')).toEqual({ ok: false, fallback: 'logo_unavailable' });
+    expect(await loadLogo('http://169.254.169.254/latest/meta-data')).toEqual({ ok: false, fallback: 'logo_unavailable' });
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Limiter and secrets
+// -----------------------------------------------------------------------------
+
+describe('creative limiter', () => {
+  it('allows a few generations at once per organization, within the window budget', () => {
+    const limiter = createGenerationLimiter({ max: 4, concurrency: 2, now: () => 0 });
+    const first = limiter.acquire('org')!;
+    const second = limiter.acquire('org')!;
+    expect(limiter.acquire('org')).toBeNull(); // two running
+    expect(limiter.acquire('other-org')).not.toBeNull();
+    first();
+    first(); // releasing twice frees one slot only
+    const third = limiter.acquire('org')!;
+    expect(third).not.toBeNull();
+    expect(limiter.acquire('org')).toBeNull(); // two running again
+    second();
+    const fourth = limiter.acquire('org')!;
+    expect(fourth).not.toBeNull();
+    third();
+    fourth();
+    expect(limiter.acquire('org')).toBeNull(); // 4 started in the window
+  });
+});
+
+const ROOT = join(__dirname, '..', '..');
+function sourceFiles(dir: string): string[] {
+  return readdirSync(join(ROOT, dir)).flatMap((name) => {
+    const path = join(ROOT, dir, name);
+    if (statSync(path).isDirectory()) return sourceFiles(relative(ROOT, path));
+    return /\.(ts|tsx)$/.test(name) ? [relative(ROOT, path).replace(/\\/g, '/')] : [];
+  });
+}
+const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
+
+describe('image keys and backend writes never reach the client', () => {
+  it('image providers, the image server and the creative backend modules are server-only', () => {
+    const serverOnly = [
+      ...sourceFiles('lib/ai/image/providers'),
+      'lib/ai/image/server.ts',
+      'lib/creative/server.ts',
+      'lib/creative/compose.tsx',
+      'lib/creative/logo.ts',
+    ];
+    for (const path of serverOnly) expect(read(path), path).toMatch(/^import 'server-only';$/m);
+  });
+
+  it('client components import no image/creative backend module', () => {
+    const client = ['app', 'components', 'lib'].flatMap(sourceFiles).filter((path) => /^['"]use client['"]/m.test(read(path)));
+    for (const path of client) {
+      expect(read(path), path).not.toMatch(/@\/lib\/ai\/image\/(server|service|providers)|@\/lib\/creative\/(server|service|storage|compose|logo|repository)|@\/lib\/supabase\/admin/);
+    }
+  });
+});

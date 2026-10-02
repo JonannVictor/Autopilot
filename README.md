@@ -407,6 +407,46 @@ Fluxo: **IA → rascunho → revisão → edição/regeneração → aprovação
   `23514`, hint `content_approved_not_deletable`); reabrir para revisão primeiro. Apagar a organização
   continua removendo tudo (cascata).
 
+## Creative Engine (Fase 7, etapa 1)
+
+Conteúdo → briefing visual → imagem real → Storage → versões → revisão → aprovação do criativo →
+**Pronto para publicação** (conteúdo aprovado + criativo atual aprovado, com o texto atual). Sem publicação
+ainda (Etapa 2: Instagram).
+
+- **Pipeline** (`lib/creative/service.ts`): planner (código: preset, texto exato do conteúdo para a arte,
+  cores e logo do Brand Brain, fallbacks) → briefing (`creative_brief`, pelo AI Router + Zod) → validação
+  (cores só da marca; frases que pediriam texto, números ou ofertas na cena são removidas) → prompt da imagem
+  montado **pelo código** (sempre "sem texto, sem letras, sem logos" + faixa livre para o texto) → imagem
+  (`lib/ai/image`, Images API) → composição no servidor (`compose.tsx`: texto exato com `next/og` + DM Sans,
+  logo **real** com `sharp`, JPEG sRGB) → Storage → metadata.
+- **Modelos** (`lib/ai/image/models.ts`, conferidos na documentação da OpenAI em 2026-10-02):
+  `gpt-image-2.5-flare` (Gerar/Regenerar, qualidade `medium`) e `gpt-image-2.5-sunburst` ("Alta qualidade",
+  `high`). Mesma `OPENAI_API_KEY`. Cada chamada (briefing e imagem) vai para `ai_generations`.
+- **Formatos** (`presets.ts`): post 1024×1280 (4:5); story 1008×1792 (9:16); reel só capa 9:16. Carrossel não.
+- **Texto na arte**: só título e CTA do conteúdo, copiados, depois do guard de afirmações comerciais
+  (preço, telefone, endereço, horário, número, promoção, garantia sem respaldo no Brand Brain não entram).
+  Emojis e textos longos demais ficam fora (registrado em `fallbacks`).
+- **Assíncrono**: `POST /api/creatives` responde 202 e a geração segue em `after()` (prazo 270 s);
+  o card consulta `GET /api/creatives/<id>`. Recarregar mostra "Gerando criativo…" (estado no banco).
+  Clique duplo: índice único (uma geração por conteúdo) → 409. Geração parada sem resposta vira `timeout`
+  após 8 min.
+- **Recompor**: a imagem-base (sem texto/logo) fica guardada; quando o título/CTA muda, "Recompor com o
+  texto atual" gera uma nova versão sem nova imagem (custo zero).
+- **Revisão** (`app/(app)/content/creative-actions.ts`): "Usar este" (todo membro, salvo trocar uma versão
+  aprovada), "Aprovar criativo" e "Retirar aprovação" (owner/admin).
+
+### content_creatives + bucket `creatives` (0018)
+- Uma linha por versão (`generating | ready | failed | approved`), `is_current` único por conteúdo, no
+  máximo uma `generating` por conteúdo, FK composta para `content_items` (cascata). `storage_path` e
+  `base_storage_path` têm CHECK de que pertencem à organização/conteúdo/versão da linha.
+- Usuários: `SELECT` (membros) e `UPDATE` só de `is_current`/`status`; o trigger
+  `private.enforce_creative_review` decide (aprovar/retirar: owner/admin, carimbo `approved_by/at` pelo
+  banco; escolher outra versão rebaixa a anterior e limpa a aprovação dela). Inserir, completar, falhar:
+  só o backend (service role). Nenhum usuário apaga versões.
+- Storage: bucket **privado** `creatives` (JPEG, 10 MB), caminhos `{org}/{conteúdo}/v{n}-{id}.jpg`
+  (+ `-base.jpg`, `-preview.jpg`). Leitura: membros da organização do caminho (URLs assinadas de 1 h,
+  criadas com o cliente do usuário). Escrita: só o backend. Excluir um rascunho remove os arquivos dele.
+
 ## Camada de IA (`lib/ai`)
 
 As features pedem uma **tarefa**, nunca um provider:
@@ -586,5 +626,6 @@ quantas vezes quiser. As contas de teste **não podem ser donas de organizaçõe
 for owner de outra organização, os testes param sem apagar nada.
 
 ## Próximo passo
-Revisão visual de `/settings`, `/content` e `/calendar` no navegador e validação do fluxo de conteúdo com
-empresas reais (qualidade das peças, avisos, distribuição). Só então: Creative Engine e publicação.
+Creative Engine, Etapa 2: Publishing Engine com a primeira plataforma (Instagram pela API oficial da Meta:
+conexão de conta, publicação real a partir de "Pronto para publicação"). Depois, Etapa 3: agendamento,
+retry e renovação de token.
