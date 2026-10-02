@@ -30,6 +30,15 @@ export function isApprovedDeleteError(error: unknown): boolean {
   return code === '23514' && hint === 'content_approved_not_deletable';
 }
 
+export const PUBLISHED_NOT_REOPENABLE_MESSAGE =
+  'Este conteúdo já foi publicado: a publicação é o registro definitivo e o conteúdo não pode mais ser reaberto para revisão.';
+
+/** The error the database raises when reopening content that has a published publication (0019). */
+export function isPublishedReopenError(error: unknown): boolean {
+  const { code, hint } = (error ?? {}) as { code?: unknown; hint?: unknown };
+  return code === '23514' && hint === 'content_published_not_reopenable';
+}
+
 // -----------------------------------------------------------------------------
 // History (content_item_versions, 0016)
 // -----------------------------------------------------------------------------

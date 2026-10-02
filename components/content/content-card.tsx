@@ -18,6 +18,9 @@ import type { ContentItem } from '@/lib/content/types';
 import { CreativePanel } from '@/components/creative/creative-panel';
 import type { PublishingReadiness } from '@/lib/creative/readiness';
 import type { CreativeView } from '@/lib/creative/types';
+import { PublishPanel } from '@/components/publishing/publish-panel';
+import type { PublicationView } from '@/lib/publishing/types';
+import type { PublishChecklist } from '@/lib/publishing/validation';
 import { DraftActions, type ServiceOption } from './draft-actions';
 import { formatPlannedDate, SCRIPT_LABELS, STATUS_LABELS } from './labels';
 import { ContentHistory, ReopenButton } from './review-actions';
@@ -58,6 +61,10 @@ export type ContentCardProps = {
   creatives: { supported: boolean; versions: CreativeView[]; readiness: PublishingReadiness };
   /** The user may generate creatives and choose the version (every member). */
   canGenerateCreative: boolean;
+  /** "Publicar no Instagram": checklist and live publication (null: the panel is not shown yet). */
+  publishing: { checklist: PublishChecklist; publication: PublicationView | null } | null;
+  /** The user may publish (owner/admin). */
+  canPublish: boolean;
 };
 
 export function ContentCard(props: ContentCardProps) {
@@ -69,6 +76,8 @@ export function ContentCard(props: ContentCardProps) {
   const expanded = props.expanded !== null;
   const FormatIcon = FORMAT_ICONS[format];
   const hasDetails = Boolean(item.topic || item.script || item.caption || item.cta || item.visualBrief || warnings.length > 0);
+  // A published piece is final: it is no longer reopened for review (migration 0019).
+  const published = props.publishing?.publication?.status === 'published';
   const reviewed = { id: item.id, updatedAt: item.updatedAt, title: item.title, format: item.format, plannedDate: item.plannedDate, pillar: item.pillar };
 
   return (
@@ -85,10 +94,16 @@ export function ContentCard(props: ContentCardProps) {
             Editado manualmente
           </span>
         )}
-        {props.creatives.readiness.ready && (
+        {published ? (
           <span className="pill tone-success ready-tag">
-            <CheckCircle2 size={12} aria-hidden /> Pronto para publicação
+            <CheckCircle2 size={12} aria-hidden /> Publicado no Instagram
           </span>
+        ) : (
+          props.creatives.readiness.ready && (
+            <span className="pill tone-success ready-tag">
+              <CheckCircle2 size={12} aria-hidden /> Pronto para publicação
+            </span>
+          )
         )}
         <span className={`pill status-${item.status}`}>{STATUS_LABELS[item.status]}</span>
       </header>
@@ -210,9 +225,20 @@ export function ContentCard(props: ContentCardProps) {
             />
           )}
           {!props.editable && item.status === 'draft' && <p className="hint">Somente leitura.</p>}
+          {props.publishing && (
+            <PublishPanel
+              contentId={item.id}
+              checklist={props.publishing.checklist}
+              publication={props.publishing.publication}
+              canPublish={props.canPublish}
+            />
+          )}
+
           {approved && (
             <div className="content-actions">
-              {props.canApprove && item.status === 'approved' ? (
+              {published ? (
+                <p className="hint">Publicado: este conteúdo é o registro do que foi ao ar e não pode mais ser reaberto para revisão.</p>
+              ) : props.canApprove && item.status === 'approved' ? (
                 <div className="action-row">
                   <ReopenButton item={reviewed} mounted={expanded} />
                 </div>

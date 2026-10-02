@@ -16,7 +16,8 @@ import type { ContentCreatives } from '@/lib/creative/view';
 import { isApproved } from '@/lib/content/review';
 import type { ContentHistoryEntry, ContentItem } from '@/lib/content/types';
 import { requireCurrentOrganization } from '@/lib/organization/current';
-import { canApproveContent, canWorkOnContentDrafts } from '@/lib/organization/roles';
+import { canApproveContent, canPublish, canWorkOnContentDrafts } from '@/lib/organization/roles';
+import { publishChecklist } from '@/lib/publishing/validation';
 import { STRATEGY_PERIOD_DAYS } from '@/lib/strategy/constants';
 import { strategyReadiness } from '@/lib/strategy/readiness';
 import type { ContentStrategy } from '@/lib/strategy/types';
@@ -69,6 +70,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
   const { organization, role } = await requireCurrentOrganization();
   const canWork = canWorkOnContentDrafts(role);
   const canApprove = canApproveContent(role);
+  const mayPublish = canPublish(role);
   const params = await searchParams;
   const tab: ReviewTab = REVIEW_TABS.find((candidate) => candidate.key === params.status)?.key ?? 'all';
   // One piece opened from the URL: its editor, dialogs and history come rendered by the server.
@@ -193,6 +195,22 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
                         item.serviceId && !activeServices.some((service) => service.id === item.serviceId)
                           ? { id: item.serviceId, name: `${serviceNames.get(item.serviceId) ?? 'Serviço'} (inativo)` }
                           : null;
+                      const creatives = data.creatives.get(item.id) ?? NO_CREATIVES;
+                      const publication = data.publications.get(item.id) ?? null;
+                      // The publishing panel shows up once the text is approved (or something was published).
+                      const publishing =
+                        item.status === 'approved' || item.status === 'scheduled' || publication
+                          ? {
+                              publication,
+                              checklist: publishChecklist({
+                                contentStatus: item.status,
+                                contentType: item.format,
+                                readiness: creatives.readiness,
+                                account: data.socialAccount,
+                                canPublish: mayPublish,
+                              }),
+                            }
+                          : null;
                       return (
                         <ContentCard
                           key={item.id}
@@ -209,8 +227,10 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
                           approverName={item.approvedBy ? (data.approvers[item.approvedBy] ?? null) : null}
                           expanded={item.id === focusId ? data.focus : null}
                           focusHref={focusHref(item.id)}
-                          creatives={data.creatives.get(item.id) ?? NO_CREATIVES}
+                          creatives={creatives}
                           canGenerateCreative={canWork}
+                          publishing={publishing}
+                          canPublish={mayPublish}
                         />
                       );
                     })}

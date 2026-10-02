@@ -410,8 +410,8 @@ Fluxo: **IA → rascunho → revisão → edição/regeneração → aprovação
 ## Creative Engine (Fase 7, etapa 1)
 
 Conteúdo → briefing visual → imagem real → Storage → versões → revisão → aprovação do criativo →
-**Pronto para publicação** (conteúdo aprovado + criativo atual aprovado, com o texto atual). Sem publicação
-ainda (Etapa 2: Instagram).
+**Pronto para publicação** (conteúdo aprovado + criativo atual aprovado, com o texto atual). A publicação
+está em "Publishing Engine" (Etapa 2).
 
 - **Pipeline** (`lib/creative/service.ts`): planner (código: preset, texto exato do conteúdo para a arte,
   cores e logo do Brand Brain, fallbacks) → briefing (`creative_brief`, pelo AI Router + Zod) → validação
@@ -448,6 +448,106 @@ ainda (Etapa 2: Instagram).
   (+ `-base.jpg`, `-preview.jpg`). Leitura: membros da organização do caminho (URLs assinadas de 1 h,
   criadas com o cliente do usuário). Escrita: só o backend. Excluir um rascunho remove os arquivos dele;
   excluir a conta remove os arquivos das organizações excluídas (objetos do Storage não saem por cascade).
+
+## Publishing Engine (Fase 7, etapa 2)
+
+Conteúdo aprovado + criativo atual aprovado + Instagram conectado → **Publicar agora** → publicação real.
+Manual nesta etapa: o usuário decide, o Autopilot publica. Sem agendador, sem renovação automática de token,
+sem Reels, carrossel, Facebook, TikTok ou LinkedIn.
+
+- **API** (conferida na documentação oficial da Meta em 2026-10-02): *Instagram API with Instagram Login*
+  (Business Login for Instagram), host `graph.instagram.com`, versão **v25.0** numa constante
+  (`INSTAGRAM_API_VERSION`, válida até 2028-07-29). Não precisa de Página do Facebook.
+- **Permissões:** `instagram_business_basic` e `instagram_business_content_publish` (os nomes antigos
+  `business_*` deixaram de valer em 27/01/2025).
+- **Contas:** só profissionais (empresa ou criador de conteúdo). Conta pessoal → "Conta não elegível".
+- **Formatos:** post de feed (imagem única JPEG, preset 4:5 do Creative Engine) e story (imagem única,
+  `media_type=STORIES`, preset 9:16, sem legenda). Reel (o Creative Engine só faz a capa) e carrossel ficam
+  bloqueados. A legenda publicada é **exatamente** a aprovada (nenhum CTA é acrescentado); limites do
+  Instagram: 2.200 caracteres, 30 hashtags, 20 menções. JPEG até 8 MB, proporção do feed de 4:5 a 1.91:1.
+  Todo post vai com `is_ai_generated=true` (o criativo é gerado por IA).
+- **Arquitetura (`lib/publishing`):** `types.ts` (contrato `PublishingAdapter`: `authorizeUrl`, `exchangeCode`,
+  `verify`, `refresh`, `publish`, `supports`), `adapters/instagram.ts` (o único arquivo que conhece a API da
+  Meta), `service.ts` (regras e orquestração, dependências injetadas), `repository.ts` (banco), `crypto.ts`
+  (tokens e state), `validation.ts` (limites, checklist, views), `errors.ts` (mensagens), `server.ts` (ambiente).
+- **Tokens:** código → token curto (1 h, `POST api.instagram.com/oauth/access_token`) → token longo (60 dias,
+  `ig_exchange_token`). Guardado só cifrado (AES-256-GCM, chave derivada de `SOCIAL_TOKEN_ENCRYPTION_KEY`; os
+  dados autenticados amarram o texto cifrado à conta e à organização). Nunca no HTML, no client, em JSON, em
+  log ou em mensagem de erro (`SecretToken` imprime `[redacted]`). "Verificar" confere a conta e, se o token
+  tem 24 h ou mais, renova por mais 60 dias (ação do usuário; não há renovação em background).
+
+### Conexão (OAuth)
+`GET /api/social/instagram/connect`: navegação vinda do próprio app → sessão → organização atual (membership
+do servidor) → owner/admin → configuração → *state* aleatório num cookie httpOnly, `SameSite=Lax`, assinado
+(HMAC), com usuário, organização e validade de 10 min, enviado só ao callback → URL oficial
+`https://www.instagram.com/oauth/authorize`.
+`GET /api/social/instagram/callback`: o `state` precisa bater com o cookie (uso único), a sessão precisa ser do
+**mesmo** usuário e ele precisa **continuar** owner/admin daquela organização (lido como o usuário; nada vem da
+URL) → troca do código (sem o `#_`) → `/me` (`user_id`, `username`, `account_type`) → conta salva + token
+cifrado → `/settings?instagram=connected`. Cancelado, expirado ou de outro contexto → mensagem em Configurações.
+
+### Publicar agora
+`POST /api/publishing/instagram` (`{"contentId"}`): mesma origem → sessão → organização → owner/admin → conteúdo,
+criativo atual, conta e publicação existente **desta** organização (RLS) → `checkPublishable()` (aprovado; criativo
+atual aprovado e com o texto atual; formato; arquivo; legenda; conta conectada e não expirada) → reserva atômica
+(`public.reserve_publication`) → 202. Em segundo plano (`after()`): token decifrado em memória → **URL assinada de
+15 min só daquele arquivo** (o bucket continua privado) → container (`POST /<IG_ID>/media`) **salvo antes** de
+qualquer outra coisa → `status_code` até `FINISHED` → última conferência do conteúdo/criativo/conta →
+`POST /<IG_ID>/media_publish` → `permalink` → `published`. O card acompanha por `GET /api/publishing/<id>`.
+
+- **Idempotência:** uma publicação viva por conteúdo e plataforma (índice único parcial); clique duplo ou
+  requisições simultâneas → "Este conteúdo já está sendo publicado". Retry reaproveita a linha e o container
+  salvo: se o Instagram diz `PUBLISHED`, nada é publicado de novo (a mídia é recuperada da lista recente da
+  conta). Container expirado/erro → novo container. Se a resposta do `media_publish` se perde e não dá para
+  consultar o container, a tentativa **não** vira "falhou" (fica "publicando" até a trava expirar em 10 min e a
+  próxima tentativa consultar o container) — assim nunca há duas publicações.
+- **Erros** (`errors.ts`, códigos da documentação da Meta): conta desconectada, token expirado (190), permissão
+  insuficiente (10/2xx), conta não elegível, conta restrita, formato não suportado, criativo inválido, legenda
+  inválida, limite de 100 publicações/24 h, Instagram não conseguiu baixar a imagem, erro da Meta, tempo limite,
+  publicação já realizada. Token expirado/permissão → a conta vira "Ação necessária".
+- **Observabilidade:** `[publishing] publication {…}` por tentativa (plataforma, formato, status, duração,
+  tentativas, provider/modelo do criativo, código do erro e números da Meta, container, media id, permalink) e
+  `[publishing] account {…}` (conectada, verificada, desconectada). Nunca tokens nem URLs assinadas.
+- **UI:** Configurações → **Redes sociais** (Não conectado / Conectado @conta + última verificação + Acessar/Verificar
+  + Desconectar / Ação necessária + Reconectar; membros só veem o status). Em `/content`, conteúdo aprovado ganha o
+  bloco "Publicar no Instagram": checklist, "Publicar agora" (desabilitado com o motivo), "Publicando…" com as
+  etapas, "Publicado no Instagram" (data, conta, "Abrir publicação") ou "Publicação não concluída" + "Tentar
+  novamente". Conteúdo publicado não pode mais ser reaberto para revisão.
+
+### Configuração externa (Meta)
+1. [developers.facebook.com](https://developers.facebook.com/apps) → criar app do tipo **Business** com o caso de uso
+   de Instagram ("Manage messaging & content on Instagram"). Em **Instagram → API setup with Instagram login**
+   ficam o *Instagram app ID* e o *Instagram app secret* (`META_INSTAGRAM_APP_ID`, `META_INSTAGRAM_APP_SECRET`).
+2. Em **Set up Instagram business login → Business login settings**, cadastrar o redirect URI exato:
+   `https://autopilot.hineni.agency/api/social/instagram/callback` (e, se for testar outro domínio, o dele).
+   `SITE_URL` precisa ser esse mesmo domínio.
+3. Permissões: `instagram_business_basic` e `instagram_business_content_publish`.
+4. Conta: Instagram **profissional** (empresa ou criador). Página do Facebook não é necessária.
+5. **Desenvolvimento (Standard Access):** só contas com papel no app funcionam — adicionar a conta de teste como
+   **Instagram Tester** (papéis do app) e aceitar o convite no Instagram (Configurações → Apps e sites → Convites
+   de testador). **Produção (Advanced Access):** para publicar em contas de clientes, o app precisa de **App
+   Review** das duas permissões e **Business Verification**; nesse momento a Meta também pede as URLs de
+   *Deauthorize callback* e *Data deletion request* (ainda não implementadas: ficam para a etapa do App Review).
+6. `SOCIAL_TOKEN_ENCRYPTION_KEY`: 32 bytes aleatórios em base64 (ver `.env.example`).
+
+### social_accounts, social_account_tokens, publications (0019)
+- `social_accounts`: uma conta por organização e plataforma (`connected | needs_reauth | disconnected`, @, tipo,
+  permissões, quem conectou, validade, última verificação, último erro). Membros leem; ninguém escreve pelo client
+  (só o backend, depois da checagem de owner/admin). Desconectar apaga o token e mantém a linha (histórico).
+- `social_account_tokens`: só o texto cifrado (+ IV, tag, versão da chave, emissão, validade). Sem grant e com RLS
+  sem nenhuma policy: só a service role lê. FK composta com a conta e a organização.
+- `publications`: uma linha por conteúdo e plataforma (`pending | publishing | published | failed | cancelled`),
+  com criativo, conta, container, media id, permalink, @ no momento da publicação, tentativas, erro e trava. FKs
+  compostas: conteúdo, criativo e conta da **mesma** organização. Membros leem; só o backend escreve.
+- Trigger `private.enforce_publication_rules` (vale também para o backend): começar uma tentativa exige conteúdo
+  `approved`, criativo **atual** e aprovado do mesmo conteúdo, conta `connected` e não expirada, formato suportado
+  (post/story com o preset certo); `published` é final; só transições válidas.
+- `public.reserve_publication(...)` (só service role): reserva atômica numa instrução (`insert … on conflict`
+  no índice parcial): cria, retoma uma `failed` (mantendo o container se o criativo e a conta são os mesmos) ou
+  assume uma tentativa com trava de mais de 10 min.
+- Trigger `private.prevent_published_content_reopen`: conteúdo com publicação `published` não volta para revisão
+  (e, como aprovado não é excluído — 0017 —, também não é excluído pelo usuário). `content_items.status` não muda
+  ao publicar.
 
 ## Camada de IA (`lib/ai`)
 
@@ -494,7 +594,7 @@ Helpers `private.is_org_member()` / `private.has_org_role()` ficam num schema n�
 Organizações são criadas pela RPC `public.create_organization()`, que também cria a
 membership `owner`, o `brand_profile` e as `organization_settings`.
 
-Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0017 aplicadas.
+Projeto Supabase: `autopilot` (ref `ghrimesgmtpsrzdwcpwo`, sa-east-1), com 0001–0019 aplicadas.
 
 Deploy: projeto Vercel `autopilot`, ligado ao GitHub (`master` → produção). As funções rodam em `gru1`
 (São Paulo, `vercel.json`), perto do banco: cada página faz várias consultas ao Supabase.
@@ -570,6 +670,13 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   ciclo de 4 semanas), compensação, sugestões, bloqueio de informação comercial, repetição, validação da
   resposta (slots, formatos, palavras proibidas, serviços, limites), geração e regeneração com provider
   falso atrás do Router (structured output, Zod, grupos paralelos, falha parcial), erros, formulário e linhas.
+  Publishing Engine (`publishing.test.ts`): criptografia dos tokens (AAD, chave, adulteração), `SecretToken`, state
+  do OAuth (assinatura, nonce, validade), formatos e limites, checklist e mensagens, `checkPublishable`, o adapter do
+  Instagram com `fetch` falso (URLs e parâmetros oficiais, ordem container → salvo → status → conferência → publish,
+  story, container já publicado não é publicado de novo, container expirado, resposta perdida recuperada ou
+  "incerta", erros da Meta mapeados sem vazar a resposta, token fora da URL) e o serviço com store em memória
+  (registro, falha + conta para reconectar, conteúdo mudou, tentativa incerta, logs sem token nem URL assinada,
+  conectar e verificar com renovação só após 24 h).
   Revisão e calendário (`content-review.test.ts`): roles, o que bloqueia a aprovação, exclusão de aprovado,
   limites da data, histórico (IA × edição manual), formulários de aprovação e de data (campos forjados
   ignorados) e o calendário (parâmetros da URL, intervalos de mês/semana/dia, navegação, filtros).
@@ -610,6 +717,15 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
     aprovação obsoleta, id de outra organização, campos forjados, aprovado não editado/excluído, calendário
     por dia com formato e status, filtros, mudar data validada no servidor, member move rascunho, aprovado
     ou rascunho de outra organização recusados.
+  - `tests/integration/publishing.test.ts`: 0019 com o Supabase real e o app: membros leem a conexão, outra
+    organização não vê nada, usuários nunca escrevem contas/publicações nem leem tokens (nem o owner), token
+    cifrado amarrado à conta e à organização, o trigger (conteúdo não aprovado, criativo não aprovado ou não atual,
+    conta desconectada/expirada, reel, post como story, organizações misturadas), reservas simultâneas (só uma),
+    retry mantendo o container, trava expirada, publicado final e conteúdo não reaberto; por HTTP: origem, anônimo,
+    member, outra organização, o que falta, em andamento/já publicado, publicação em segundo plano registrando a
+    falha **sem chamar a Meta** e retry, `/settings` (member só vê, sem token no HTML, member não desconecta, owner
+    desconecta), JSON sem segredos e o state do OAuth (forjado, de outro site, de outro usuário, cancelado, uso único).
+    Os testes que exigem o app configurado rodam com valores **fictícios** da Meta no ambiente do `next start`.
   - `tests/integration/brand-analysis-app.test.ts`: "Preencher com IA" por HTTP: origem, sessão,
     member, URLs maliciosas, payload arbitrário, análise sem salvar, aprovação com dados editados,
     recarregar, sem duplicar serviços, `organization_id` adulterado e outra organização. A aprovação
@@ -628,6 +744,6 @@ quantas vezes quiser. As contas de teste **não podem ser donas de organizaçõe
 for owner de outra organização, os testes param sem apagar nada.
 
 ## Próximo passo
-Creative Engine, Etapa 2: Publishing Engine com a primeira plataforma (Instagram pela API oficial da Meta:
-conexão de conta, publicação real a partir de "Pronto para publicação"). Depois, Etapa 3: agendamento,
-retry e renovação de token.
+Publishing Engine, Etapa 3: agendamento (`approved` + `scheduled_at` → agendador → publicar), retry automático e
+renovação de token. Antes de abrir para clientes: App Review (Advanced Access) e Business Verification na Meta, com
+as URLs de *Deauthorize* e *Data deletion*.

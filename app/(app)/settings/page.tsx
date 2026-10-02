@@ -4,11 +4,17 @@ import { LinkPending } from '@/components/app/link-pending';
 import { SignOutButton } from '@/components/auth/sign-out-button';
 import { DeleteAccount } from '@/components/settings/delete-account';
 import { FrequencyForm } from '@/components/settings/frequency-form';
+import { SocialAccounts } from '@/components/settings/social-accounts';
 import { PageHeader } from '@/components/ui/page-header';
 import { FORMAT_ICONS } from '@/components/ui/visuals';
 import { getSoleOwnedOrganizations } from '@/lib/account/deletion';
 import { requireCurrentOrganization } from '@/lib/organization/current';
-import { canEditBrand, canManageSettings, ROLE_LABELS } from '@/lib/organization/roles';
+import { canEditBrand, canManageSettings, canManageSocialAccounts, ROLE_LABELS } from '@/lib/organization/roles';
+import { isPublishingErrorCode, publishingErrorMessage } from '@/lib/publishing/errors';
+import { getSocialAccount } from '@/lib/publishing/repository';
+import { isInstagramConfigured } from '@/lib/publishing/server';
+import type { SocialAccountView } from '@/lib/publishing/types';
+import { socialAccountView } from '@/lib/publishing/validation';
 import { FREQUENCY_KEYS, FREQUENCY_LABELS, weeklyTotal } from '@/lib/settings/frequency';
 import { getOrganizationSettings, type OrganizationSettings } from '@/lib/settings/repository';
 import { STRATEGY_PERIOD_DAYS } from '@/lib/strategy/constants';
@@ -17,22 +23,35 @@ import { createClient } from '@/lib/supabase/server';
 const CYCLE_WEEKS = STRATEGY_PERIOD_DAYS / 7;
 const FREQUENCY_ICON = { posts: FORMAT_ICONS.post, stories: FORMAT_ICONS.story, reels: FORMAT_ICONS.reel };
 
-export default async function SettingsPage() {
+/** What the OAuth callback says (?instagram=…): our own messages only. */
+function connectionNotice(result: string | undefined): { tone: 'success' | 'error'; text: string } | null {
+  if (!result) return null;
+  if (result === 'connected') return { tone: 'success', text: 'Instagram conectado. A conta já pode receber publicações.' };
+  return isPublishingErrorCode(result) ? { tone: 'error', text: publishingErrorMessage(result) } : null;
+}
+
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ instagram?: string | string[] }> }) {
   // Organization and role come from the server-side membership, never from the URL.
   const { organization, role, user } = await requireCurrentOrganization();
   const canManage = canManageSettings(role);
+  const { instagram } = await searchParams;
+  const notice = connectionNotice(typeof instagram === 'string' ? instagram : undefined);
 
   const supabase = await createClient();
   let settings: OrganizationSettings | null = null;
   let soleOwned: string[] | null = null;
-  const [settingsResult, soleOwnedResult] = await Promise.allSettled([
+  let socialAccount: SocialAccountView | null = null;
+  const [settingsResult, soleOwnedResult, socialResult] = await Promise.allSettled([
     getOrganizationSettings(supabase, organization.id),
     getSoleOwnedOrganizations(supabase, user.id),
+    getSocialAccount(supabase, organization.id, 'instagram'),
   ]);
   if (settingsResult.status === 'fulfilled') settings = settingsResult.value;
   else console.error('[settings] load failed', settingsResult.reason);
   if (soleOwnedResult.status === 'fulfilled') soleOwned = soleOwnedResult.value.map((o) => o.name);
   else console.error('[settings] sole-owned organizations load failed', soleOwnedResult.reason);
+  if (socialResult.status === 'fulfilled') socialAccount = socialAccountView(socialResult.value);
+  else console.error('[settings] social accounts load failed', socialResult.reason);
 
   return (
     <main className="main">
@@ -75,6 +94,30 @@ export default async function SettingsPage() {
                 </dl>
                 <p className="hint">Total: {weeklyTotal(settings.postingFrequency)} conteúdos por semana.</p>
               </>
+            )}
+          </div>
+        </section>
+
+        <section className="settings-section" id="redes-sociais" aria-labelledby="social-title">
+          <div className="settings-section-head">
+            <h2 id="social-title">Redes sociais</h2>
+            <p className="hint">
+              Contas onde o Autopilot publica conteúdos aprovados. Nesta etapa: Instagram (conta profissional), post e story com
+              imagem única, publicados quando você clicar em &quot;Publicar agora&quot;.
+            </p>
+          </div>
+          <div className="settings-section-body">
+            {notice && (
+              <div className={`alert ${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
+                {notice.text}
+              </div>
+            )}
+            {socialAccount ? (
+              <SocialAccounts account={socialAccount} canManage={canManageSocialAccounts(role)} configured={isInstagramConfigured()} />
+            ) : (
+              <div className="alert error" role="alert">
+                Não foi possível carregar as contas conectadas agora. Recarregue a página em instantes.
+              </div>
             )}
           </div>
         </section>

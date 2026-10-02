@@ -1,0 +1,137 @@
+'use client';
+
+// "Redes sociais" on /settings: the Instagram connection. Every member sees
+// the status; owners/admins connect (the OAuth flow of
+// /api/social/instagram/connect), verify and disconnect (Server Actions). No
+// token ever reaches this component: only the account name and dates.
+
+import { AtSign, CheckCircle2, Loader2, PlugZap, RefreshCw, TriangleAlert, Unplug } from 'lucide-react';
+import { useActionState, useState } from 'react';
+import { disconnectInstagramAction, verifyInstagramAction } from '@/app/(app)/settings/social-actions';
+import { FormAlert } from '@/components/auth/form-parts';
+import { formatDateTime } from '@/components/strategy/strategy-view';
+import { initialFormState, type FormState } from '@/lib/auth/form-state';
+import type { SocialAccountView } from '@/lib/publishing/types';
+
+const CONNECT_URL = '/api/social/instagram/connect';
+
+type Props = {
+  account: SocialAccountView;
+  /** Owner/admin. */
+  canManage: boolean;
+  /** The Meta app and the encryption key are configured in this environment. */
+  configured: boolean;
+};
+
+const STATE_LABEL = { not_connected: 'Não conectado', connected: 'Conectado', action_required: 'Ação necessária' } as const;
+const STATE_TONE = { not_connected: '', connected: 'tone-success', action_required: 'tone-warning' } as const;
+
+export function SocialAccounts({ account, canManage, configured }: Props) {
+  const [verifyState, verify, verifying] = useActionState<FormState, FormData>(verifyInstagramAction, initialFormState);
+  const [disconnectState, disconnect, disconnecting] = useActionState<FormState, FormData>(disconnectInstagramAction, initialFormState);
+  const [confirming, setConfirming] = useState(false);
+  const { state } = account;
+
+  return (
+    <div className="social-account" data-state={state}>
+      <div className="social-account-head">
+        <span className="social-account-icon" aria-hidden>
+          <AtSign size={18} />
+        </span>
+        <div className="social-account-name">
+          <strong>Instagram</strong>
+          {account.accountName && state !== 'not_connected' && <span>{`@${account.accountName}`}</span>}
+        </div>
+        <span className={`pill ${STATE_TONE[state]}`}>
+          {state === 'connected' ? <CheckCircle2 size={12} aria-hidden /> : state === 'action_required' ? <TriangleAlert size={12} aria-hidden /> : null}{' '}
+          {STATE_LABEL[state]}
+        </span>
+      </div>
+
+      {state !== 'not_connected' && (
+        <dl className="social-account-facts">
+          {account.lastVerifiedAt && (
+            <div>
+              <dt>Última verificação</dt>
+              <dd>{formatDateTime(account.lastVerifiedAt)}</dd>
+            </div>
+          )}
+          {account.expiresAt && (
+            <div>
+              <dt>Acesso válido até</dt>
+              <dd>{formatDateTime(account.expiresAt)}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+
+      {state === 'action_required' && account.message && (
+        <div className="alert error" role="alert">
+          {account.message}
+        </div>
+      )}
+
+      {!configured && canManage && state !== 'connected' && (
+        <div className="alert info" role="note">
+          A integração com o Instagram ainda não está configurada neste ambiente.
+        </div>
+      )}
+
+      {canManage ? (
+        <div className="action-row">
+          {state === 'not_connected' &&
+            (configured ? (
+              <a className="btn primary small" href={CONNECT_URL} id="instagram-connect">
+                <PlugZap size={14} aria-hidden /> Conectar Instagram
+              </a>
+            ) : (
+              <button type="button" className="btn primary small" disabled>
+                <PlugZap size={14} aria-hidden /> Conectar Instagram
+              </button>
+            ))}
+          {state === 'action_required' && configured && (
+            <a className="btn primary small" href={CONNECT_URL} id="instagram-reconnect">
+              <RefreshCw size={14} aria-hidden /> Reconectar
+            </a>
+          )}
+          {state === 'connected' && (
+            <form id="instagram-verify-form" action={verify}>
+              <button type="submit" className="btn small" disabled={verifying || !configured}>
+                {verifying ? <Loader2 size={14} className="spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />} Acessar/Verificar
+              </button>
+            </form>
+          )}
+          {state !== 'not_connected' && (
+            <form
+              id="instagram-disconnect-form"
+              action={disconnect}
+              onSubmit={(event) => {
+                // With JavaScript, a second click confirms; without it, the form posts directly.
+                if (!confirming) {
+                  event.preventDefault();
+                  setConfirming(true);
+                }
+              }}
+              className="action-row"
+            >
+              <button type="submit" className={`btn small ${confirming ? 'danger-solid' : 'danger'}`} disabled={disconnecting}>
+                {disconnecting ? <Loader2 size={14} className="spin" aria-hidden /> : <Unplug size={14} aria-hidden />}{' '}
+                {confirming ? 'Confirmar desconexão' : 'Desconectar'}
+              </button>
+              {confirming && (
+                <button type="button" className="btn small ghost" onClick={() => setConfirming(false)} disabled={disconnecting}>
+                  Cancelar
+                </button>
+              )}
+            </form>
+          )}
+        </div>
+      ) : (
+        <p className="hint">Somente proprietários e administradores podem conectar, verificar ou desconectar contas.</p>
+      )}
+      {confirming && !disconnecting && state !== 'not_connected' && <p className="hint">Desconectar apaga o acesso guardado; publicações já feitas continuam no histórico.</p>}
+      <FormAlert state={verifyState} />
+      <FormAlert state={disconnectState} />
+    </div>
+  );
+}

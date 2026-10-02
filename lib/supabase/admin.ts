@@ -10,7 +10,9 @@ import { getSupabaseEnv } from './env';
  * — today, the ai_generations cost records, the Creative Engine's versions
  * (content_creatives: status, file paths, provider, cost) and files (bucket
  * "creatives"), after the route checked the user, the organization and the
- * content as the user; and deleting the auth user at the end of the
+ * content as the user; the Publishing Engine's accounts, encrypted tokens and
+ * publications (social_accounts, social_account_tokens, publications), after
+ * the owner/admin check; and deleting the auth user at the end of the
  * delete-account flow (lib/account/deletion.ts). Never for user-facing reads or
  * Brand Brain writes: those run as the user, under RLS.
  *

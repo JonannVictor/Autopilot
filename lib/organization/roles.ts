@@ -45,3 +45,19 @@ export function canWorkOnContentDrafts(role: OrgRole): boolean {
 export function canApproveContent(role: OrgRole): boolean {
   return role === 'owner' || role === 'admin';
 }
+
+/**
+ * Who may connect, verify and disconnect social accounts (owner/admin). Every
+ * member sees the connection status (RLS of migration 0019).
+ */
+export function canManageSocialAccounts(role: OrgRole): boolean {
+  return role === 'owner' || role === 'admin';
+}
+
+/**
+ * Who may publish approved content now (owner/admin). Publishing is a decision
+ * like approving; members follow the status.
+ */
+export function canPublish(role: OrgRole): boolean {
+  return role === 'owner' || role === 'admin';
+}

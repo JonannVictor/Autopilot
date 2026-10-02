@@ -618,6 +618,18 @@ html:has(.link-pending[data-pending]) .nav-progress{animation:nav-progress-show 
 .readiness-list{display:grid;gap:3px;margin:0;padding:0;list-style:none;font-size:12.5px}
 .readiness-list li{display:flex;align-items:center;gap:6px;color:var(--muted)}
 .readiness-list li.ok{color:var(--success)}
+/* Publishing (Instagram) on a content card */
+.publish-panel{display:grid;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--inset)}
+.publish-panel.is-running{border-color:var(--accent-line)}
+.publish-panel.is-published{border-color:var(--success-line);background:var(--success-soft)}
+.publish-title{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--text-2)}
+.publish-panel.is-published .publish-title{color:var(--success)}
+.publish-panel .alert{margin:0}
+.publish-panel .stage{font-size:13px}
+.publish-facts{display:flex;flex-wrap:wrap;gap:8px 24px;margin:0}
+.publish-facts dt{font-size:12px;font-weight:500;color:var(--subtle)}
+.publish-facts dd{margin:2px 0 0;font-size:13.5px;color:var(--text-2);overflow-wrap:anywhere}
+.publish-panel .btn{width:max-content}
 @media (max-width:767px){
   .content-card-main{grid-template-columns:minmax(0,1fr)}
   .creative-panel{width:100%;max-width:420px;justify-self:center}
@@ -760,6 +772,19 @@ html:has(.link-pending[data-pending]) .nav-progress{animation:nav-progress-show 
 .frequency-total strong{font-variant-numeric:tabular-nums}
 .info-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 24px;margin:0}
 .settings-account{display:flex!important;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;font-size:14px;color:var(--text-2)}
+/* Social accounts (/settings → Redes sociais) */
+.social-account{display:grid;gap:12px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--inset)}
+.social-account[data-state=connected]{border-color:var(--success-line)}
+.social-account[data-state=action_required]{border-color:var(--warning-line)}
+.social-account-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.social-account-icon{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:10px;border:1px solid var(--line-strong);color:var(--text-2)}
+.social-account-name{display:grid;gap:2px;flex:1 1 140px;min-width:0;font-size:14px}
+.social-account-name span{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.social-account-facts{display:flex;flex-wrap:wrap;gap:8px 24px;margin:0}
+.social-account-facts dt{font-size:12px;font-weight:500;color:var(--subtle)}
+.social-account-facts dd{margin:2px 0 0;font-size:13.5px;color:var(--text-2)}
+.social-account .alert{margin:0}
+.social-account form{margin:0}
 
 /* -- Auth and onboarding ---------------------------------------------------- */
 .auth{min-height:100vh;display:grid;place-items:center;padding:24px 16px}

@@ -2,8 +2,9 @@
 // session and the membership): what the page plans the next batch with
 // (Brand Context, active strategy and its cycle), the content with its
 // approvers, a summary of each piece's history, each piece's creatives (with
-// one batch of signed URLs) and, when one piece is opened from the URL
-// (?item=), that piece's full history.
+// one batch of signed URLs), the Instagram connection and each piece's
+// publication and, when one piece is opened from the URL (?item=), that
+// piece's full history.
 //
 // Same answers as loadContentInputs() + listContentItems() +
 // listContentVersions() + the history reads the page used to make, with fewer
@@ -19,6 +20,9 @@ import type { Service } from '@/lib/brand/types';
 import { listCreativesByContent } from '@/lib/creative/repository';
 import { buildCreativeViews, type ContentCreatives } from '@/lib/creative/view';
 import type { Organization } from '@/lib/organization/repository';
+import { getSocialAccount, listPublicationsByContent } from '@/lib/publishing/repository';
+import type { PublicationView, SocialAccountView } from '@/lib/publishing/types';
+import { publicationView, socialAccountView } from '@/lib/publishing/validation';
 import { getActiveStrategy } from '@/lib/strategy/repository';
 import type { ContentStrategy } from '@/lib/strategy/types';
 import type { Database } from '@/types/database';
@@ -51,6 +55,10 @@ export type ContentPageData = {
   focus: ContentItemHistory | null;
   /** Creative versions and "ready to publish" per content id. */
   creatives: Map<string, ContentCreatives>;
+  /** The organization's Instagram connection (status only). */
+  socialAccount: SocialAccountView;
+  /** The live publication of each content, by content id. */
+  publications: Map<string, PublicationView>;
 };
 
 export async function loadContentPage(
@@ -59,7 +67,7 @@ export async function loadContentPage(
   { focusId = null }: { focusId?: string | null } = {},
 ): Promise<ContentPageData> {
   const organizationId = organization.id;
-  const [profile, services, settings, strategy, list, versions, focus, creativeRows] = await Promise.all([
+  const [profile, services, settings, strategy, list, versions, focus, creativeRows, account, publicationRows] = await Promise.all([
     getBrandProfile(client, organizationId),
     listServices(client, organizationId),
     // Same read as loadBrandContext().
@@ -69,6 +77,8 @@ export async function loadContentPage(
     summarizeContentVersions(client, organizationId),
     focusId ? loadContentItemHistory(client, organizationId, focusId) : null,
     listCreativesByContent(client, organizationId),
+    getSocialAccount(client, organizationId, 'instagram'),
+    listPublicationsByContent(client, organizationId),
   ]);
   if (settings.error) throw settings.error;
 
@@ -82,5 +92,19 @@ export async function loadContentPage(
   ]);
   const cycle: ContentHistoryEntry[] = strategy && history ? cycleItems(history, strategy.id) : [];
 
-  return { context, strategy, cycle, items: list.items, approvers: list.approvers, services, versions, focus, creatives };
+  const publications = new Map([...publicationRows].map(([contentId, publication]) => [contentId, publicationView(publication)]));
+
+  return {
+    context,
+    strategy,
+    cycle,
+    items: list.items,
+    approvers: list.approvers,
+    services,
+    versions,
+    focus,
+    creatives,
+    socialAccount: socialAccountView(account),
+    publications,
+  };
 }

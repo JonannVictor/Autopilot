@@ -7,15 +7,23 @@
 // write. The organization comes from the server-side membership, never from
 // the form; the content id from the form is only used together with it, and
 // no status/approval field is ever read from the form. RLS (0007), the
-// lifecycle trigger (0015) and the frozen-content trigger (0016) are the final
-// check.
+// lifecycle trigger (0015), the frozen-content trigger (0016) and the
+// published-content trigger (0019: published content is not reopened) are
+// the final check.
 
 import { refresh } from 'next/cache';
 import type { FormState } from '@/lib/auth/form-state';
 import { listServices, RecordNotWritableError } from '@/lib/brand/repository';
 import { CONTENT_FORMATS, type ContentFormat } from '@/lib/content/constants';
 import { approveContent, deleteContentDraft, getContentItem, reopenContent, updateContentDraft } from '@/lib/content/repository';
-import { APPROVED_NOT_DELETABLE_MESSAGE, approvalBlockers, canDeleteContent, isApprovedDeleteError } from '@/lib/content/review';
+import {
+  APPROVED_NOT_DELETABLE_MESSAGE,
+  approvalBlockers,
+  canDeleteContent,
+  isApprovedDeleteError,
+  isPublishedReopenError,
+  PUBLISHED_NOT_REOPENABLE_MESSAGE,
+} from '@/lib/content/review';
 import { parseApprovalForm, parseContentEditForm, parseContentIdForm, type ContentField } from '@/lib/content/validation';
 import { getCurrentOrganization } from '@/lib/organization/current';
 import { canApproveContent, canWorkOnContentDrafts } from '@/lib/organization/roles';
@@ -23,6 +31,7 @@ import type { OrgRole } from '@/types/domain';
 import { localDate } from '@/lib/strategy/engine';
 import { getActiveStrategy } from '@/lib/strategy/repository';
 import { removeContentCreativeFiles } from '@/lib/creative/storage';
+import { hasPublishedPublication } from '@/lib/publishing/repository';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
@@ -158,9 +167,12 @@ export async function reopenContentAction(_prev: FormState, formData: FormData):
   if (!id.ok) return { error: id.fieldErrors.id };
 
   try {
+    // Published content is final (the database refuses it too: migration 0019).
+    if (await hasPublishedPublication(supabase, organizationId, id.data)) return { error: PUBLISHED_NOT_REOPENABLE_MESSAGE };
     await reopenContent(supabase, organizationId, id.data);
   } catch (error) {
     if (error instanceof RecordNotWritableError) return { error: NOT_APPROVED };
+    if (isPublishedReopenError(error)) return { error: PUBLISHED_NOT_REOPENABLE_MESSAGE };
     return { error: writeError('reopen', error) };
   }
 

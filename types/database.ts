@@ -745,6 +745,120 @@ export type Database = {
         }
         Relationships: []
       }
+      publications: {
+        Row: {
+          account_name: string | null
+          attempts: number
+          completed_at: string | null
+          container_id: string | null
+          content_id: string
+          created_at: string
+          creative_id: string
+          external_account_id: string | null
+          format: string
+          id: string
+          last_error_code: string | null
+          last_error_message: string | null
+          locked_at: string | null
+          media_id: string | null
+          organization_id: string
+          permalink: string | null
+          platform: string
+          requested_by: string | null
+          scheduled_for: string | null
+          social_account_id: string
+          started_at: string | null
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          account_name?: string | null
+          attempts?: number
+          completed_at?: string | null
+          container_id?: string | null
+          content_id: string
+          created_at?: string
+          creative_id: string
+          external_account_id?: string | null
+          format: string
+          id?: string
+          last_error_code?: string | null
+          last_error_message?: string | null
+          locked_at?: string | null
+          media_id?: string | null
+          organization_id: string
+          permalink?: string | null
+          platform: string
+          requested_by?: string | null
+          scheduled_for?: string | null
+          social_account_id: string
+          started_at?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          account_name?: string | null
+          attempts?: number
+          completed_at?: string | null
+          container_id?: string | null
+          content_id?: string
+          created_at?: string
+          creative_id?: string
+          external_account_id?: string | null
+          format?: string
+          id?: string
+          last_error_code?: string | null
+          last_error_message?: string | null
+          locked_at?: string | null
+          media_id?: string | null
+          organization_id?: string
+          permalink?: string | null
+          platform?: string
+          requested_by?: string | null
+          scheduled_for?: string | null
+          social_account_id?: string
+          started_at?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "publications_content_id_organization_id_fkey"
+            columns: ["content_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "content_items"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "publications_creative_id_organization_id_fkey"
+            columns: ["creative_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "content_creatives"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "publications_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publications_requested_by_fkey"
+            columns: ["requested_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publications_social_account_id_organization_id_fkey"
+            columns: ["social_account_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "social_accounts"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
       services: {
         Row: {
           active: boolean
@@ -779,6 +893,125 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "services_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      social_account_tokens: {
+        Row: {
+          auth_tag: string
+          ciphertext: string
+          created_at: string
+          expires_at: string | null
+          issued_at: string
+          iv: string
+          key_version: number
+          organization_id: string
+          social_account_id: string
+          updated_at: string
+        }
+        Insert: {
+          auth_tag: string
+          ciphertext: string
+          created_at?: string
+          expires_at?: string | null
+          issued_at?: string
+          iv: string
+          key_version?: number
+          organization_id: string
+          social_account_id: string
+          updated_at?: string
+        }
+        Update: {
+          auth_tag?: string
+          ciphertext?: string
+          created_at?: string
+          expires_at?: string | null
+          issued_at?: string
+          iv?: string
+          key_version?: number
+          organization_id?: string
+          social_account_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "social_account_tokens_social_account_id_organization_id_fkey"
+            columns: ["social_account_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "social_accounts"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
+      social_accounts: {
+        Row: {
+          account_name: string
+          account_type: string | null
+          connected_at: string
+          connected_by: string | null
+          created_at: string
+          expires_at: string | null
+          external_account_id: string
+          id: string
+          last_error_code: string | null
+          last_error_message: string | null
+          last_verified_at: string | null
+          organization_id: string
+          permissions: string[]
+          platform: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          account_name: string
+          account_type?: string | null
+          connected_at?: string
+          connected_by?: string | null
+          created_at?: string
+          expires_at?: string | null
+          external_account_id: string
+          id?: string
+          last_error_code?: string | null
+          last_error_message?: string | null
+          last_verified_at?: string | null
+          organization_id: string
+          permissions?: string[]
+          platform: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          account_name?: string
+          account_type?: string | null
+          connected_at?: string
+          connected_by?: string | null
+          created_at?: string
+          expires_at?: string | null
+          external_account_id?: string
+          id?: string
+          last_error_code?: string | null
+          last_error_message?: string | null
+          last_verified_at?: string | null
+          organization_id?: string
+          permissions?: string[]
+          platform?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "social_accounts_connected_by_fkey"
+            columns: ["connected_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "social_accounts_organization_id_fkey"
             columns: ["organization_id"]
             isOneToOne: false
             referencedRelation: "organizations"
@@ -842,6 +1075,49 @@ export type Database = {
           to: "organizations"
           isOneToOne: true
           isSetofReturn: false
+        }
+      }
+      reserve_publication: {
+        Args: {
+          p_content_id: string
+          p_creative_id: string
+          p_format: string
+          p_organization_id: string
+          p_platform: string
+          p_requested_by: string
+          p_social_account_id: string
+          p_stale_after?: string
+        }
+        Returns: {
+          account_name: string | null
+          attempts: number
+          completed_at: string | null
+          container_id: string | null
+          content_id: string
+          created_at: string
+          creative_id: string
+          external_account_id: string | null
+          format: string
+          id: string
+          last_error_code: string | null
+          last_error_message: string | null
+          locked_at: string | null
+          media_id: string | null
+          organization_id: string
+          permalink: string | null
+          platform: string
+          requested_by: string | null
+          scheduled_for: string | null
+          social_account_id: string
+          started_at: string | null
+          status: string
+          updated_at: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "publications"
+          isOneToOne: false
+          isSetofReturn: true
         }
       }
     }
