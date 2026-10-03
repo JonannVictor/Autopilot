@@ -5,6 +5,7 @@ import { CalendarBoard, type CalendarEntry } from '@/components/calendar/calenda
 import { STATUS_LABELS } from '@/components/content/labels';
 import { PageHeader } from '@/components/ui/page-header';
 import {
+  calendarStatus,
   CALENDAR_FORMATS,
   CALENDAR_STATUSES,
   CALENDAR_VIEWS,
@@ -22,21 +23,46 @@ import { listCalendarItems } from '@/lib/content/repository';
 import type { ContentItem } from '@/lib/content/types';
 import { requireCurrentOrganization } from '@/lib/organization/current';
 import { canWorkOnContentDrafts } from '@/lib/organization/roles';
+import { listPublicationsByContent } from '@/lib/publishing/repository';
+import type { Publication } from '@/lib/publishing/types';
+import { getOrganizationTimeZone } from '@/lib/scheduler/repository';
+import { formatClock, formatScheduleTime } from '@/lib/scheduler/validation';
 import { localDate } from '@/lib/strategy/engine';
 import { getActiveStrategy } from '@/lib/strategy/repository';
 import { createClient } from '@/lib/supabase/server';
 
 const FORMAT_LABEL: Record<string, string> = { ...CONTENT_FORMAT_LABELS, carousel: 'Carrossel' };
 
-function toEntry(item: ContentItem): CalendarEntry {
+/** The publication in words, times in the organization's zone. */
+function publicationChip(publication: Publication | undefined, zone: string): CalendarEntry['publication'] {
+  if (!publication) return null;
+  switch (publication.status) {
+    case 'scheduled':
+      return publication.scheduledFor ? { tone: 'scheduled', label: `Agendado ${formatClock(publication.scheduledFor, zone)}` } : null;
+    case 'pending':
+      return { tone: 'scheduled', label: publication.nextRetryAt ? `Nova tentativa ${formatScheduleTime(publication.nextRetryAt, zone)}` : 'Nova tentativa' };
+    case 'publishing':
+      return { tone: 'scheduled', label: 'Publicando' };
+    case 'published':
+      return { tone: 'published', label: 'Publicado' };
+    case 'failed':
+      return { tone: 'failed', label: 'Falhou' };
+    default:
+      return null;
+  }
+}
+
+function toEntry(item: ContentItem, publications: Map<string, Publication>, zone: string): CalendarEntry {
+  const publication = publications.get(item.id);
   return {
     id: item.id,
     title: item.title,
     format: item.format,
     pillar: item.pillar,
     objective: item.objective,
-    status: item.status,
+    status: calendarStatus(item.status, publication?.status ?? null),
     plannedDate: item.plannedDate,
+    publication: publicationChip(publication, zone),
   };
 }
 
@@ -52,12 +78,18 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   let dated: ContentItem[];
   let undated: ContentItem[];
   let strategyPillars: string[];
+  let publications: Map<string, Publication>;
+  let zone: string;
   try {
-    const [items, strategy] = await Promise.all([
+    const [items, strategy, publicationRows, timeZone] = await Promise.all([
       listCalendarItems(supabase, organization.id, { start: range.start, end: range.end }),
       getActiveStrategy(supabase, organization.id),
+      listPublicationsByContent(supabase, organization.id),
+      getOrganizationTimeZone(supabase, organization.id),
     ]);
     ({ dated, undated } = items);
+    publications = publicationRows;
+    zone = timeZone;
     strategyPillars = strategy?.pillars.map((pillar) => pillar.name) ?? [];
   } catch (error) {
     console.error('[calendar] load failed', error);
@@ -72,8 +104,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   }
 
   const pillars = [...new Set([...strategyPillars, ...[...dated, ...undated].map((item) => item.pillar).filter((pillar): pillar is string => Boolean(pillar))])];
-  const shown = filterCalendarItems(dated, params.filters);
-  const shownUndated = filterCalendarItems(undated, params.filters);
+  const shown = filterCalendarItems(dated.map((item) => toEntry(item, publications, zone)), params.filters);
+  const shownUndated = filterCalendarItems(undated.map((item) => toEntry(item, publications, zone)), params.filters);
   const href = (changes: Partial<CalendarParams>) => calendarHref({ ...params, ...changes }, today);
   const noFilters = { format: null, pillar: null, status: null };
   // Each active filter as a chip that removes only itself.
@@ -217,8 +249,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           focusDate={params.date}
           today={today}
           days={range.days}
-          entries={shown.map(toEntry)}
-          undated={shownUndated.map(toEntry)}
+          entries={shown}
+          undated={shownUndated}
           canReschedule={canReschedule}
           dayHref={Object.fromEntries(range.days.map((day) => [day, href({ view: 'day', date: day })]))}
         />
@@ -239,7 +271,7 @@ function Header() {
     <PageHeader
       eyebrow="Content Planner"
       title="Calendário"
-      description="Os conteúdos planejados por dia, com formato e status. Nada é publicado a partir daqui."
+      description="Os conteúdos planejados por dia, com formato, status e horário agendado. Nada é publicado a partir daqui."
     />
   );
 }

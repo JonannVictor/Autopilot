@@ -656,6 +656,7 @@ export type Database = {
           created_at: string
           organization_id: string
           posting_frequency: Json
+          timezone: string
           updated_at: string
         }
         Insert: {
@@ -663,6 +664,7 @@ export type Database = {
           created_at?: string
           organization_id: string
           posting_frequency?: Json
+          timezone?: string
           updated_at?: string
         }
         Update: {
@@ -670,6 +672,7 @@ export type Database = {
           created_at?: string
           organization_id?: string
           posting_frequency?: Json
+          timezone?: string
           updated_at?: string
         }
         Relationships: [
@@ -745,6 +748,78 @@ export type Database = {
         }
         Relationships: []
       }
+      publication_attempts: {
+        Row: {
+          attempt: number
+          created_at: string
+          error_code: string | null
+          finished_at: string
+          id: string
+          next_retry_at: string | null
+          organization_id: string
+          platform_code: number | null
+          platform_status: number | null
+          platform_subcode: number | null
+          platform_trace: string | null
+          publication_id: string
+          result: string
+          social_account_id: string | null
+          started_at: string
+          trigger: string
+        }
+        Insert: {
+          attempt: number
+          created_at?: string
+          error_code?: string | null
+          finished_at: string
+          id?: string
+          next_retry_at?: string | null
+          organization_id: string
+          platform_code?: number | null
+          platform_status?: number | null
+          platform_subcode?: number | null
+          platform_trace?: string | null
+          publication_id: string
+          result: string
+          social_account_id?: string | null
+          started_at: string
+          trigger: string
+        }
+        Update: {
+          attempt?: number
+          created_at?: string
+          error_code?: string | null
+          finished_at?: string
+          id?: string
+          next_retry_at?: string | null
+          organization_id?: string
+          platform_code?: number | null
+          platform_status?: number | null
+          platform_subcode?: number | null
+          platform_trace?: string | null
+          publication_id?: string
+          result?: string
+          social_account_id?: string | null
+          started_at?: string
+          trigger?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "publication_attempts_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publication_attempts_publication_id_organization_id_fkey"
+            columns: ["publication_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "publications"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
       publications: {
         Row: {
           account_name: string | null
@@ -759,8 +834,10 @@ export type Database = {
           id: string
           last_error_code: string | null
           last_error_message: string | null
+          lock_token: string | null
           locked_at: string | null
           media_id: string | null
+          next_retry_at: string | null
           organization_id: string
           permalink: string | null
           platform: string
@@ -784,8 +861,10 @@ export type Database = {
           id?: string
           last_error_code?: string | null
           last_error_message?: string | null
+          lock_token?: string | null
           locked_at?: string | null
           media_id?: string | null
+          next_retry_at?: string | null
           organization_id: string
           permalink?: string | null
           platform: string
@@ -809,8 +888,10 @@ export type Database = {
           id?: string
           last_error_code?: string | null
           last_error_message?: string | null
+          lock_token?: string | null
           locked_at?: string | null
           media_id?: string | null
+          next_retry_at?: string | null
           organization_id?: string
           permalink?: string | null
           platform?: string
@@ -964,6 +1045,9 @@ export type Database = {
           permissions: string[]
           platform: string
           status: string
+          token_refresh_attempted_at: string | null
+          token_refresh_failures: number
+          token_refreshed_at: string | null
           updated_at: string
         }
         Insert: {
@@ -982,6 +1066,9 @@ export type Database = {
           permissions?: string[]
           platform: string
           status?: string
+          token_refresh_attempted_at?: string | null
+          token_refresh_failures?: number
+          token_refreshed_at?: string | null
           updated_at?: string
         }
         Update: {
@@ -1000,6 +1087,9 @@ export type Database = {
           permissions?: string[]
           platform?: string
           status?: string
+          token_refresh_attempted_at?: string | null
+          token_refresh_failures?: number
+          token_refreshed_at?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -1048,6 +1138,54 @@ export type Database = {
           to: "content_strategies"
           isOneToOne: true
           isSetofReturn: false
+        }
+      }
+      claim_due_publications: {
+        Args: {
+          p_limit?: number
+          p_max_late?: string
+          p_organization_id?: string
+          p_stale_after?: string
+        }
+        Returns: {
+          claimed_from: string
+          publication: Json
+        }[]
+      }
+      claim_token_refresh: {
+        Args: {
+          p_limit?: number
+          p_min_age?: string
+          p_organization_id?: string
+          p_retry_after?: string
+          p_window?: string
+        }
+        Returns: {
+          account_name: string
+          account_type: string | null
+          connected_at: string
+          connected_by: string | null
+          created_at: string
+          expires_at: string | null
+          external_account_id: string
+          id: string
+          last_error_code: string | null
+          last_error_message: string | null
+          last_verified_at: string | null
+          organization_id: string
+          permissions: string[]
+          platform: string
+          status: string
+          token_refresh_attempted_at: string | null
+          token_refresh_failures: number
+          token_refreshed_at: string | null
+          updated_at: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "social_accounts"
+          isOneToOne: false
+          isSetofReturn: true
         }
       }
       create_organization: {
@@ -1101,8 +1239,55 @@ export type Database = {
           id: string
           last_error_code: string | null
           last_error_message: string | null
+          lock_token: string | null
           locked_at: string | null
           media_id: string | null
+          next_retry_at: string | null
+          organization_id: string
+          permalink: string | null
+          platform: string
+          requested_by: string | null
+          scheduled_for: string | null
+          social_account_id: string
+          started_at: string | null
+          status: string
+          updated_at: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "publications"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      schedule_publication: {
+        Args: {
+          p_content_id: string
+          p_creative_id: string
+          p_format: string
+          p_organization_id: string
+          p_platform: string
+          p_requested_by: string
+          p_scheduled_for: string
+          p_social_account_id: string
+        }
+        Returns: {
+          account_name: string | null
+          attempts: number
+          completed_at: string | null
+          container_id: string | null
+          content_id: string
+          created_at: string
+          creative_id: string
+          external_account_id: string | null
+          format: string
+          id: string
+          last_error_code: string | null
+          last_error_message: string | null
+          lock_token: string | null
+          locked_at: string | null
+          media_id: string | null
+          next_retry_at: string | null
           organization_id: string
           permalink: string | null
           platform: string

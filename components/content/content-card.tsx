@@ -61,8 +61,15 @@ export type ContentCardProps = {
   creatives: { supported: boolean; versions: CreativeView[]; readiness: PublishingReadiness };
   /** The user may generate creatives and choose the version (every member). */
   canGenerateCreative: boolean;
-  /** "Publicar no Instagram": checklist and live publication (null: the panel is not shown yet). */
-  publishing: { checklist: PublishChecklist; publication: PublicationView | null } | null;
+  /** "Publicar no Instagram": checklist, live publication and scheduling context (null: the panel is not shown yet). */
+  publishing: {
+    checklist: PublishChecklist;
+    publication: PublicationView | null;
+    timeZone: string;
+    timeZoneLabel: string;
+    accountName: string | null;
+    defaultScheduleAt: string;
+  } | null;
   /** The user may publish (owner/admin). */
   canPublish: boolean;
 };
@@ -231,6 +238,10 @@ export function ContentCard(props: ContentCardProps) {
               checklist={props.publishing.checklist}
               publication={props.publishing.publication}
               canPublish={props.canPublish}
+              timeZone={props.publishing.timeZone}
+              timeZoneLabel={props.publishing.timeZoneLabel}
+              accountName={props.publishing.accountName}
+              defaultScheduleAt={props.publishing.defaultScheduleAt}
             />
           )}
 

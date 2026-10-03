@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { isPublicPath, loginRedirectPath } from '@/lib/auth/routes';
 
 describe('isPublicPath', () => {
-  it.each(['/', '/login', '/signup', '/forgot-password', '/auth/callback', '/auth/confirm', '/auth/signout'])(
+  it.each(['/', '/login', '/signup', '/forgot-password', '/auth/callback', '/auth/confirm', '/auth/signout', '/api/internal/scheduler'])(
     '%s is public',
     (path) => expect(isPublicPath(path)).toBe(true),
   );
@@ -20,6 +20,9 @@ describe('isPublicPath', () => {
     '/login-admin',
     '/authx',
     '/dashboard/auth/x',
+    '/api/internal/scheduler/x',
+    '/api/internal',
+    '/api/publishing/schedule',
   ])('%s is protected', (path) => expect(isPublicPath(path)).toBe(false));
 });
 

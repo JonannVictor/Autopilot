@@ -291,6 +291,7 @@ summary{cursor:pointer}
 .alert.error{border-color:var(--danger-line);background:var(--danger-soft);color:#fca5a5}
 .alert.success{border-color:var(--success-line);background:var(--success-soft);color:#86efac}
 .alert.info{border-color:var(--accent-line);background:var(--accent-soft);color:#ddd6fe}
+.alert.warning{border-color:var(--warning-line);background:var(--warning-soft);color:#fde68a}
 .alert .plain-list{margin-top:4px}
 
 .empty{display:grid;justify-items:center;gap:6px;padding:32px 20px;text-align:center;color:var(--muted);border:1px dashed var(--line-strong);border-radius:var(--r-lg)}
@@ -630,6 +631,19 @@ html:has(.link-pending[data-pending]) .nav-progress{animation:nav-progress-show 
 .publish-facts dt{font-size:12px;font-weight:500;color:var(--subtle)}
 .publish-facts dd{margin:2px 0 0;font-size:13.5px;color:var(--text-2);overflow-wrap:anywhere}
 .publish-panel .btn{width:max-content}
+.publish-panel.is-scheduled{border-color:var(--accent-line)}
+.publish-panel.is-scheduled .publish-title{color:var(--accent-text)}
+.publish-schedule{display:grid;gap:6px}
+.publish-schedule-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.publish-schedule input{height:34px;min-width:0;max-width:100%;padding:0 10px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--surface,var(--inset));color:var(--text);font-size:14px;color-scheme:dark}
+.publish-schedule input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.publish-schedule .hint{margin:0}
+/* Token state in Settings → Redes sociais */
+.token-state{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--muted)}
+/* Publication chip on calendar entries */
+.calendar-entry-publication{font-size:11px;font-weight:600;color:var(--accent-text);white-space:nowrap}
+.calendar-entry-publication.is-failed{color:var(--danger)}
+.calendar-entry-publication.is-published{color:var(--success)}
 @media (max-width:767px){
   .content-card-main{grid-template-columns:minmax(0,1fr)}
   .creative-panel{width:100%;max-width:420px;justify-self:center}

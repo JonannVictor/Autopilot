@@ -11,7 +11,7 @@ import { disconnectInstagramAction, verifyInstagramAction } from '@/app/(app)/se
 import { FormAlert } from '@/components/auth/form-parts';
 import { formatDateTime } from '@/components/strategy/strategy-view';
 import { initialFormState, type FormState } from '@/lib/auth/form-state';
-import type { SocialAccountView } from '@/lib/publishing/types';
+import type { SocialAccountView, TokenState } from '@/lib/publishing/types';
 
 const CONNECT_URL = '/api/social/instagram/connect';
 
@@ -25,6 +25,17 @@ type Props = {
 
 const STATE_LABEL = { not_connected: 'Não conectado', connected: 'Conectado', action_required: 'Ação necessária' } as const;
 const STATE_TONE = { not_connected: '', connected: 'tone-success', action_required: 'tone-warning' } as const;
+
+const TOKEN_LABEL: Record<TokenState, string> = { valid: 'Token válido', renewal_due: 'Renovação necessária', reauth_required: 'Reautenticação necessária' };
+const TOKEN_TONE: Record<TokenState, string> = { valid: 'tone-success', renewal_due: 'tone-warning', reauth_required: 'tone-warning' };
+
+function tokenHint(account: SocialAccountView): string {
+  const days = account.tokenDaysLeft;
+  const left = days === null ? '' : days === 0 ? 'Expira hoje. ' : `Expira em ${days} ${days === 1 ? 'dia' : 'dias'}. `;
+  if (account.tokenState === 'reauth_required') return 'Reconecte a conta: publicações agendadas não saem até lá.';
+  if (account.tokenState === 'renewal_due') return `${left}O Autopilot renova o acesso automaticamente antes de expirar; nenhuma ação é necessária.`;
+  return `${left}Renovado automaticamente quando faltarem 10 dias.`;
+}
 
 export function SocialAccounts({ account, canManage, configured }: Props) {
   const [verifyState, verify, verifying] = useActionState<FormState, FormData>(verifyInstagramAction, initialFormState);
@@ -62,7 +73,20 @@ export function SocialAccounts({ account, canManage, configured }: Props) {
               <dd>{formatDateTime(account.expiresAt)}</dd>
             </div>
           )}
+          {account.tokenRefreshedAt && (
+            <div>
+              <dt>Última renovação</dt>
+              <dd>{formatDateTime(account.tokenRefreshedAt)}</dd>
+            </div>
+          )}
         </dl>
+      )}
+
+      {account.tokenState && (
+        <p className="token-state" id="instagram-token-state">
+          <span className={`pill ${TOKEN_TONE[account.tokenState]}`}>{TOKEN_LABEL[account.tokenState]}</span>
+          <span>{tokenHint(account)}</span>
+        </p>
       )}
 
       {state === 'action_required' && account.message && (

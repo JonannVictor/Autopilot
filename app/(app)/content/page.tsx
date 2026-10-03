@@ -18,6 +18,7 @@ import type { ContentHistoryEntry, ContentItem } from '@/lib/content/types';
 import { requireCurrentOrganization } from '@/lib/organization/current';
 import { canApproveContent, canPublish, canWorkOnContentDrafts } from '@/lib/organization/roles';
 import { publishChecklist } from '@/lib/publishing/validation';
+import { defaultScheduleLocal, timeZoneLabel } from '@/lib/scheduler/validation';
 import { STRATEGY_PERIOD_DAYS } from '@/lib/strategy/constants';
 import { strategyReadiness } from '@/lib/strategy/readiness';
 import type { ContentStrategy } from '@/lib/strategy/types';
@@ -115,6 +116,8 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
     approved: items.filter((item) => inTab(item, 'approved')).length,
   };
   const shown = items.filter((item) => inTab(item, tab));
+  const now = new Date();
+  const zoneLabel = timeZoneLabel(data.timeZone, now);
 
   return (
     <main className="main">
@@ -172,7 +175,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
                 : canApprove
                   ? `${counts.review} ${counts.review === 1 ? 'rascunho aguarda' : 'rascunhos aguardam'} revisão e aprovação.`
                   : `${counts.review} ${counts.review === 1 ? 'rascunho aguarda' : 'rascunhos aguardam'} revisão. A aprovação é feita por proprietários e administradores.`}{' '}
-              Nada é publicado automaticamente.
+              Só vai ao ar o que for aprovado e publicado ou agendado por um proprietário ou administrador.
             </p>
 
             {shown.length === 0 ? (
@@ -202,6 +205,10 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
                         item.status === 'approved' || item.status === 'scheduled' || publication
                           ? {
                               publication,
+                              timeZone: data.timeZone,
+                              timeZoneLabel: zoneLabel,
+                              accountName: data.socialAccount.accountName,
+                              defaultScheduleAt: defaultScheduleLocal(item.plannedDate, data.timeZone, now),
                               checklist: publishChecklist({
                                 contentStatus: item.status,
                                 contentType: item.format,
@@ -250,7 +257,7 @@ function Header() {
     <PageHeader
       eyebrow="Content Engine"
       title="Conteúdos"
-      description="Produza, revise e aprove o plano de conteúdo da estratégia ativa. Nada é publicado automaticamente."
+      description="Produza, revise, aprove e publique ou agende o plano de conteúdo da estratégia ativa."
     />
   );
 }

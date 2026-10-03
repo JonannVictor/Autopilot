@@ -14,17 +14,11 @@
 // Roles: A owns org A; B owns org B; A is a member of org B. B has no
 // membership in org A.
 
-import { createClient as createSupabaseClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { approveContent, getContentItem, insertContentDrafts, reopenContent } from '@/lib/content/repository';
-import { creativeFingerprint } from '@/lib/creative/planner';
-import { approveCreative, chooseCreative, completeCreative, insertGeneratingCreative } from '@/lib/creative/repository';
-import { creativePaths } from '@/lib/creative/storage';
-import type { Creative, CreativeBrief } from '@/lib/creative/types';
-import type { ContentItem } from '@/lib/content/types';
+import { approveContent, getContentItem, reopenContent } from '@/lib/content/repository';
+import { approveCreative, chooseCreative, insertGeneratingCreative } from '@/lib/creative/repository';
 import { createOrganization, type Organization } from '@/lib/organization/repository';
-import { decryptToken, deriveKeys, encryptToken } from '@/lib/publishing/crypto';
-import { PublishingError } from '@/lib/publishing/errors';
+import { decryptToken, encryptToken } from '@/lib/publishing/crypto';
 import {
   completePublication,
   failPublication,
@@ -32,16 +26,13 @@ import {
   getSocialAccount,
   loadToken,
   reservePublication,
-  saveConnectedAccount,
   savePublicationContainer,
   saveToken,
   updateAccount,
-  type ReserveInput,
 } from '@/lib/publishing/repository';
-import { SecretToken, type SocialAccount } from '@/lib/publishing/types';
+import { SecretToken } from '@/lib/publishing/types';
 import { activateStrategy, createStrategyDraft } from '@/lib/strategy/repository';
-import type { Database } from '@/types/database';
-import { activeStrategyInput, batch, TODAY, writtenDraft } from './content-fixtures';
+import { activeStrategyInput } from './content-fixtures';
 import {
   anonClient,
   appConfigured,
@@ -54,127 +45,8 @@ import {
   redirectPath,
   signIn,
   submitForm,
-  supabaseConfigured,
 } from './helpers';
-
-type SignedIn = Awaited<ReturnType<typeof signIn>>;
-type Client = SupabaseClient<Database>;
-
-const secretKey = process.env.SUPABASE_SECRET_KEY ?? '';
-const configured = supabaseConfigured && Boolean(secretKey);
-
-/** The backend's client (service role), like lib/supabase/admin.ts. Test-only. */
-function backend(): Client {
-  return createSupabaseClient<Database>(env.supabaseUrl, secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
-}
-
-/** A throwaway key for the token tests (the app's key is never needed here). */
-const TEST_KEYS = deriveKeys(Buffer.alloc(32, 3).toString('base64'))!;
-const PLAINTEXT_TOKEN = 'IGAA-integration-test-token-never-shown';
-
-const BRIEF = {
-  version: 1,
-  format: 'post',
-  preset: 'feed_portrait',
-  aspectRatio: '4:5',
-  width: 1024,
-  height: 1280,
-  visualConcept: 'Test.',
-  subject: 'Test.',
-  environment: 'Test.',
-  composition: 'Test.',
-  mood: 'Test',
-  lighting: 'Test',
-  style: 'photographic',
-  colorPalette: [],
-  textOverlay: { mode: 'none', position: 'bottom', headline: null, cta: null },
-  typographyGuidance: '',
-  logoUsage: 'none',
-  negativeConstraints: [],
-  warnings: [],
-  writtenBy: null,
-  recomposedFrom: null,
-} satisfies CreativeBrief;
-
-/** Shared fixtures: content, creatives and accounts written like the app does. */
-function fixtures(getAdmin: () => Client, strategies: Record<string, string>) {
-  let externalCounter = 0;
-
-  async function draft(client: Client, org: Organization, overrides: Parameters<typeof writtenDraft>[0] = {}): Promise<ContentItem> {
-    const [item] = await insertContentDrafts(client, org.id, strategies[org.id], batch([writtenDraft({ plannedDate: TODAY, ...overrides })]));
-    return item;
-  }
-
-  /** A finished, current creative (file paths only: nothing is downloaded in these tests). */
-  async function creative(org: Organization, item: ContentItem, createdBy: string): Promise<Creative> {
-    const admin = getAdmin();
-    const story = item.format === 'story';
-    const generating = await insertGeneratingCreative(admin, { organizationId: org.id, contentId: item.id, preset: story ? 'story' : 'feed_portrait', createdBy });
-    const paths = creativePaths({ organizationId: org.id, contentId: item.id, version: generating.version, id: generating.id });
-    return completeCreative(admin, generating, {
-      storagePath: paths.final,
-      baseStoragePath: paths.base,
-      width: story ? 1008 : 1024,
-      height: story ? 1792 : 1280,
-      byteSize: 300_000,
-      provider: 'openai',
-      model: 'gpt-image-2.5-flare',
-      quality: 'medium',
-      prompt: 'Test prompt.',
-      brief: BRIEF,
-      briefVersion: 1,
-      costUsd: 0.01,
-      durationMs: 1000,
-      fallbacks: [],
-      sourceFingerprint: creativeFingerprint(item),
-    });
-  }
-
-  /** Approved content with its approved current creative (owner/admin client). */
-  async function ready(owner: Client, org: Organization, ownerId: string, overrides: Parameters<typeof writtenDraft>[0] = {}) {
-    const item = await draft(owner, org, overrides);
-    const made = await creative(org, item, ownerId);
-    const approvedCreative = await approveCreative(owner, org.id, made.id);
-    const approved = await approveContent(owner, org.id, item.id, item.updatedAt);
-    return { item: approved, creative: approvedCreative };
-  }
-
-  async function connect(org: Organization, connectedBy: string, overrides: { expiresAt?: Date | null } = {}): Promise<SocialAccount> {
-    externalCounter++;
-    return saveConnectedAccount(getAdmin(), {
-      organizationId: org.id,
-      platform: 'instagram',
-      profile: { externalAccountId: `1784140000${Date.now() % 100000}${externalCounter}`, accountName: `teste.${org.name.split(' ')[1].toLowerCase()}`, accountType: 'BUSINESS' },
-      permissions: ['instagram_business_basic', 'instagram_business_content_publish'],
-      expiresAt: overrides.expiresAt === undefined ? new Date(Date.now() + 50 * 86_400_000) : overrides.expiresAt,
-      connectedBy,
-    });
-  }
-
-  function reserveInput(org: Organization, item: ContentItem, made: Pick<Creative, 'id'>, account: Pick<SocialAccount, 'id'>, requestedBy: string): ReserveInput {
-    return {
-      organizationId: org.id,
-      contentId: item.id,
-      creativeId: made.id,
-      socialAccountId: account.id,
-      platform: 'instagram',
-      format: item.format === 'story' ? 'story_image' : 'feed_image',
-      requestedBy,
-    };
-  }
-
-  return { draft, creative, ready, connect, reserveInput };
-}
-
-async function reserveError(promise: Promise<unknown>): Promise<string | null> {
-  try {
-    await promise;
-    return null;
-  } catch (error) {
-    if (error instanceof PublishingError) return error.code;
-    return (error as { code?: string }).code ?? 'unknown';
-  }
-}
+import { backend, configured, fixtures, PLAINTEXT_TOKEN, reserveError, secretKey, TEST_KEYS, type Client, type SignedIn } from './publishing-fixtures';
 
 // =============================================================================
 // Database
@@ -330,7 +202,7 @@ describe.skipIf(!configured)('Supabase: social accounts, tokens and publications
       await updateAccount(admin, owner, { status: 'connected', expiresAt: new Date(Date.now() + 86_400_000) });
       const reserved = await reservePublication(admin, fx.reserveInput(orgB, item, creative, account, b.user.id));
       expect(reserved).toMatchObject({ status: 'publishing', attempts: 1, format: 'feed_image' });
-      await failPublication(admin, reserved!.id, { code: 'meta_error', message: 'x' });
+      await failPublication(admin, reserved!, { code: 'meta_error', message: 'x' });
     });
 
     it("never mixes organizations: another organization's creative, account or content is refused", async () => {
@@ -365,19 +237,19 @@ describe.skipIf(!configured)('Supabase: social accounts, tokens and publications
       const { item, creative } = await fx.ready(a.client, orgA, a.user.id);
       const account = (await getSocialAccount(admin, orgA.id))!;
       const first = (await reservePublication(admin, fx.reserveInput(orgA, item, creative, account, a.user.id)))!;
-      await savePublicationContainer(admin, first.id, '17900000000000001');
-      await failPublication(admin, first.id, { code: 'timeout', message: 'Tempo limite.' });
+      await savePublicationContainer(admin, first, '17900000000000001');
+      await failPublication(admin, first, { code: 'timeout', message: 'Tempo limite.' });
 
       const retry = (await reservePublication(admin, fx.reserveInput(orgA, item, creative, account, a.user.id)))!;
       expect(retry).toMatchObject({ id: first.id, status: 'publishing', attempts: 2, containerId: '17900000000000001', lastErrorCode: null });
-      await failPublication(admin, retry.id, { code: 'meta_error', message: 'x' });
+      await failPublication(admin, retry, { code: 'meta_error', message: 'x' });
 
       const v2 = await fx.creative(orgA, item, a.user.id);
       await chooseCreative(a.client, orgA.id, v2.id);
       await approveCreative(a.client, orgA.id, v2.id);
       const third = (await reservePublication(admin, fx.reserveInput(orgA, item, v2, account, a.user.id)))!;
       expect(third).toMatchObject({ id: first.id, attempts: 3, creativeId: v2.id, containerId: null });
-      await failPublication(admin, third.id, { code: 'meta_error', message: 'x' });
+      await failPublication(admin, third, { code: 'meta_error', message: 'x' });
     });
 
     it('an attempt whose lock went stale can be taken over; a running one cannot', async () => {
@@ -387,16 +259,22 @@ describe.skipIf(!configured)('Supabase: social accounts, tokens and publications
       expect(await reservePublication(admin, fx.reserveInput(orgA, item, creative, account, a.user.id))).toBeNull();
       const stale = await admin.from('publications').update({ locked_at: new Date(Date.now() - 11 * 60_000).toISOString() }).eq('id', first.id);
       expect(stale.error).toBeNull();
-      expect(await reservePublication(admin, fx.reserveInput(orgA, item, creative, account, a.user.id))).toMatchObject({ id: first.id, attempts: 2 });
-      await failPublication(admin, first.id, { code: 'timeout', message: 'x' });
+      const takeover = (await reservePublication(admin, fx.reserveInput(orgA, item, creative, account, a.user.id)))!;
+      expect(takeover).toMatchObject({ id: first.id, attempts: 2 });
+      expect(takeover.lockToken).not.toBe(first.lockToken);
+      // The stale attempt can no longer record anything: its lock token was replaced.
+      await expect(savePublicationContainer(admin, first, '17900000000000003')).rejects.toMatchObject({ code: 'content_changed' });
+      await failPublication(admin, first, { code: 'timeout', message: 'x' });
+      expect(await getPublication(admin, orgA.id, first.id)).toMatchObject({ status: 'publishing', containerId: null });
+      await failPublication(admin, takeover, { code: 'timeout', message: 'x' });
     });
 
     it('published is final: no second publication, no change, and the content is not reopened', async () => {
       const { item, creative } = await fx.ready(a.client, orgA, a.user.id);
       const account = (await getSocialAccount(admin, orgA.id))!;
       const reserved = (await reservePublication(admin, fx.reserveInput(orgA, item, creative, account, a.user.id)))!;
-      await savePublicationContainer(admin, reserved.id, '17900000000000002');
-      const published = await completePublication(admin, reserved.id, {
+      await savePublicationContainer(admin, reserved!, '17900000000000002');
+      const published = await completePublication(admin, reserved!, {
         containerId: '17900000000000002',
         mediaId: '17800000000000002',
         permalink: 'https://www.instagram.com/p/TEST123/',
@@ -425,7 +303,7 @@ describe.skipIf(!configured)('Supabase: social accounts, tokens and publications
       const { item, creative } = await fx.ready(a.client, orgA, a.user.id);
       const account = (await getSocialAccount(admin, orgA.id))!;
       const reserved = (await reservePublication(admin, fx.reserveInput(orgA, item, creative, account, a.user.id)))!;
-      await failPublication(admin, reserved.id, { code: 'meta_error', message: 'x' });
+      await failPublication(admin, reserved!, { code: 'meta_error', message: 'x' });
       expect(await reopenContent(a.client, orgA.id, item.id)).toMatchObject({ status: 'draft' });
       // Reopened content cannot start a new attempt.
       expect(await reserveError(reservePublication(admin, fx.reserveInput(orgA, item, creative, account, a.user.id)))).toBe('content_not_approved');
@@ -533,7 +411,7 @@ describe.skipIf(!(appConfigured && secretKey))('App: publishing over HTTP', () =
 
       const done = await fx.ready(a.client, orgA, a.user.id);
       const reserved = (await reservePublication(admin, fx.reserveInput(orgA, done.item, done.creative, account, a.user.id)))!;
-      await completePublication(admin, reserved.id, {
+      await completePublication(admin, reserved!, {
         containerId: '17900000000000009',
         mediaId: '17800000000000009',
         permalink: 'https://www.instagram.com/p/HTTP123/',
@@ -636,12 +514,12 @@ describe.skipIf(!(appConfigured && secretKey))('App: publishing over HTTP', () =
       const account = (await getSocialAccount(admin, orgA.id))!;
       const { item, creative } = await fx.ready(a.client, orgA, a.user.id);
       const reserved = (await reservePublication(admin, fx.reserveInput(orgA, item, creative, account, a.user.id)))!;
-      await savePublicationContainer(admin, reserved.id, '17900000000000077');
+      await savePublicationContainer(admin, reserved!, '17900000000000077');
       const body = await (await appFetch(`/api/publishing/${reserved.id}`, { jar: jarA })).text();
       expect(body).toContain('"stage":"publishing"');
       expect(body).not.toContain('17900000000000077');
       expect(body).not.toMatch(/token|ciphertext|secret/i);
-      await failPublication(admin, reserved.id, { code: 'meta_error', message: 'x' });
+      await failPublication(admin, reserved!, { code: 'meta_error', message: 'x' });
     });
   });
 

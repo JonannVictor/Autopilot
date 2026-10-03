@@ -5,7 +5,10 @@
 //    the order the user would fix them (also checked by the database);
 //  - runPublication(): one reserved attempt — token → short-lived public URL of
 //    the image → adapter (container saved BEFORE the final call; last check of
-//    the content before it) → result recorded and logged;
+//    the content before it) → result recorded, logged and kept in the history
+//    (publication_attempts). "Publicar agora" and the scheduler (lib/scheduler)
+//    both call it: the scheduler only adds when to try again after a transient
+//    failure;
 //  - connectAccount() / verifyAccount(): the OAuth result and the "Verificar"
 //    button (refreshes a token at least 24 h old: an explicit user action, no
 //    background renewal).
@@ -14,14 +17,15 @@
 import type { ContentStatus } from '@/types/domain';
 import { decryptToken, type PublishingKeys, type TokenOwner } from './crypto';
 import {
+  errorSummary,
   publishingErrorCode,
   publishingErrorMessage,
   PublishingError,
   REAUTH_CODES,
   type PublishingErrorCode,
 } from './errors';
-import type { AccountUpdate, StoredToken } from './repository';
-import type { AccountProfile, Platform, Publication, PublicationFormat, PublishingAdapter, SocialAccount, TokenGrant } from './types';
+import type { AccountUpdate, AttemptRecord, HeldPublication, StoredToken } from './repository';
+import type { AccountProfile, AttemptTrigger, Platform, Publication, PublicationFormat, PublishingAdapter, SocialAccount, TokenGrant } from './types';
 import { captionFor, creativeFileProblem, isStalePublication, publicationFormatFor } from './validation';
 
 // -----------------------------------------------------------------------------
@@ -68,7 +72,8 @@ export function checkPublishable({
   now?: number;
 }): PublishPlan {
   if (existing?.status === 'published') throw new PublishingError('already_published');
-  if ((existing?.status === 'publishing' || existing?.status === 'pending') && !isStalePublication(existing, now)) throw new PublishingError('in_progress');
+  // Only a running attempt blocks; a scheduled or waiting one can be published now (it takes the row over).
+  if (existing?.status === 'publishing' && !isStalePublication(existing, now)) throw new PublishingError('in_progress');
 
   if (!['approved', 'scheduled'].includes(content.status)) throw new PublishingError('content_not_approved');
   const format = publicationFormatFor(content.format);
@@ -102,9 +107,14 @@ export type PublishingDeps = {
     saveToken(owner: TokenOwner, grant: TokenGrant): Promise<void>;
     saveAccount(input: { organizationId: string; platform: Platform; profile: AccountProfile; permissions: string[]; expiresAt: Date | null; connectedBy: string }): Promise<SocialAccount>;
     updateAccount(owner: TokenOwner, update: AccountUpdate): Promise<SocialAccount>;
-    saveContainer(publicationId: string, containerId: string): Promise<void>;
-    complete(publicationId: string, done: { containerId: string; mediaId: string | null; permalink: string | null; accountName: string; externalAccountId: string }): Promise<Publication>;
-    fail(publicationId: string, failure: { code: string; message: string }): Promise<void>;
+    /** Progress is written only by the attempt holding the publication's lock token. */
+    saveContainer(publication: HeldPublication, containerId: string): Promise<void>;
+    complete(publication: HeldPublication, done: { containerId: string; mediaId: string | null; permalink: string | null; accountName: string; externalAccountId: string }): Promise<Publication>;
+    fail(publication: HeldPublication, failure: { code: string; message: string }): Promise<void>;
+    /** A transient failure that will be tried again (status pending). */
+    retryLater(publication: HeldPublication, failure: { code: string; message: string; nextRetryAt: Date }): Promise<void>;
+    /** History of the attempt (best effort: a failure to record never changes the outcome). */
+    recordAttempt(record: AttemptRecord): Promise<void>;
     /** Re-reads, right before the final publish call, whether the content may still be published. */
     stillPublishable(publication: Publication): Promise<boolean>;
   };
@@ -151,26 +161,61 @@ export type RunPublicationInput = {
   plan: PublishPlan;
   /** Where the image came from (observability). */
   creativeOrigin: { provider: string | null; model: string | null };
+  /** Who started this attempt (history). Default: "Publicar agora". */
+  trigger?: AttemptTrigger;
+  /**
+   * When to try again after a failure, or null to fail now. Only the
+   * scheduler passes it (retry of scheduled publications); without it a
+   * failure is final, as in "Publicar agora".
+   */
+  retry?: (failure: { attempts: number; code: PublishingErrorCode; retryable: boolean }) => Date | null;
 };
 
-export type RunPublicationResult = { status: 'published' | 'failed' | 'uncertain'; code?: PublishingErrorCode; publication?: Publication };
+export type RunPublicationResult = {
+  status: 'published' | 'failed' | 'retry_scheduled' | 'uncertain';
+  code?: PublishingErrorCode;
+  publication?: Publication;
+  nextRetryAt?: Date;
+};
 
-/** One reserved attempt. Never throws: the outcome is recorded on the publication and logged. */
-export async function runPublication({ publication, plan, creativeOrigin }: RunPublicationInput, deps: PublishingDeps): Promise<RunPublicationResult> {
-  const started = deps.now().getTime();
+/** One reserved attempt. Never throws: the outcome is recorded on the publication, logged and kept in the history. */
+export async function runPublication({ publication, plan, creativeOrigin, trigger = 'manual', retry }: RunPublicationInput, deps: PublishingDeps): Promise<RunPublicationResult> {
+  const startedAt = deps.now();
+  const started = startedAt.getTime();
   const base: PublishingLogEntry = {
     publicationId: publication.id,
     organizationId: publication.organizationId,
+    accountId: publication.socialAccountId,
     contentId: publication.contentId,
     platform: publication.platform,
     format: plan.format,
     attempts: publication.attempts,
+    trigger,
     resumedContainer: Boolean(publication.containerId),
     creativeProvider: creativeOrigin.provider,
     creativeModel: creativeOrigin.model,
   };
   const { account } = plan;
   let containerId = publication.containerId;
+
+  const history = async (result: AttemptRecord['result'], extra: { errorCode?: string | null; error?: unknown; nextRetryAt?: Date | null } = {}) => {
+    const detail = extra.error instanceof PublishingError ? extra.error.detail : undefined;
+    await deps.store
+      .recordAttempt({
+        publicationId: publication.id,
+        organizationId: publication.organizationId,
+        socialAccountId: publication.socialAccountId,
+        attempt: Math.max(1, publication.attempts),
+        trigger,
+        startedAt,
+        finishedAt: deps.now(),
+        result,
+        errorCode: extra.errorCode ?? null,
+        platform: detail ? { status: detail.status, code: detail.code, subcode: detail.subcode, traceId: detail.traceId } : undefined,
+        nextRetryAt: extra.nextRetryAt ?? null,
+      })
+      .catch((error: unknown) => console.error('[publishing] could not record the attempt', errorSummary(error)));
+  };
 
   try {
     const { token } = await readToken(account, deps);
@@ -190,7 +235,7 @@ export async function runPublication({ publication, plan, creativeOrigin }: RunP
       {
         onContainer: async (id) => {
           containerId = id;
-          await deps.store.saveContainer(publication.id, id);
+          await deps.store.saveContainer(publication, id);
         },
         beforePublish: async () => {
           if (!(await deps.store.stillPublishable(publication))) throw new PublishingError('content_changed');
@@ -210,10 +255,11 @@ export async function runPublication({ publication, plan, creativeOrigin }: RunP
     // saved container (PUBLISHED → nothing is published again).
     let saved: Publication;
     try {
-      saved = await deps.store.complete(publication.id, done).catch(() => deps.store.complete(publication.id, done));
+      saved = await deps.store.complete(publication, done).catch(() => deps.store.complete(publication, done));
     } catch (saveError) {
       console.error('[publishing] published but could not record it', saveError);
       deps.log('publication', { ...base, status: 'uncertain', errorCode: 'unexpected', containerId: result.containerId, mediaId: result.mediaId });
+      await history('uncertain', { errorCode: 'unexpected' });
       return { status: 'uncertain', code: 'unexpected' };
     }
     deps.log('publication', {
@@ -225,6 +271,7 @@ export async function runPublication({ publication, plan, creativeOrigin }: RunP
       mediaId: result.mediaId,
       permalink: result.permalink,
     });
+    await history('published');
     return { status: 'published', publication: saved };
   } catch (error) {
     const code = publishingErrorCode(error);
@@ -233,17 +280,73 @@ export async function runPublication({ publication, plan, creativeOrigin }: RunP
     if (error instanceof PublishingError && error.uncertain) {
       // Maybe published: leave it "publishing" (the next attempt checks the container).
       deps.log('publication', { ...entry, status: 'uncertain' });
+      await history('uncertain', { errorCode: code, error });
       return { status: 'uncertain', code };
     }
     if (!(error instanceof PublishingError)) console.error('[publishing] unexpected failure', error instanceof Error ? error.name : 'unknown');
 
     await flagAccount(account, code, deps);
+    // An error of our own side (not a PublishingError) happened before the final
+    // call could be confirmed or not at all: the container check makes it safe to try again.
+    const retryable = error instanceof PublishingError ? error.retryable : true;
+    const nextRetryAt = retry?.({ attempts: publication.attempts, code, retryable }) ?? null;
+    if (nextRetryAt) {
+      try {
+        await deps.store.retryLater(publication, { code, message: publishingErrorMessage(code), nextRetryAt });
+        deps.log('publication', { ...entry, status: 'retry_scheduled', nextRetryAt: nextRetryAt.toISOString() });
+        await history('retry_scheduled', { errorCode: code, error, nextRetryAt });
+        return { status: 'retry_scheduled', code, nextRetryAt };
+      } catch (retryError) {
+        console.error('[publishing] could not schedule the retry', retryError instanceof Error ? retryError.message : 'unknown');
+      }
+    }
     await deps.store
-      .fail(publication.id, { code, message: publishingErrorMessage(code) })
+      .fail(publication, { code, message: publishingErrorMessage(code) })
       .catch((failError: unknown) => console.error('[publishing] could not record the failure', failError));
     deps.log('publication', { ...entry, status: 'failed' });
+    await history('failed', { errorCode: code, error });
     return { status: 'failed', code };
   }
+}
+
+/**
+ * A claimed attempt that cannot run (not ready any more): recorded as failed
+ * with the reason, without calling the platform.
+ */
+export async function abandonPublication(
+  publication: Publication,
+  code: PublishingErrorCode,
+  trigger: AttemptTrigger,
+  deps: PublishingDeps,
+): Promise<void> {
+  const now = deps.now();
+  await deps.store.fail(publication, { code, message: publishingErrorMessage(code) });
+  deps.log('publication', {
+    publicationId: publication.id,
+    organizationId: publication.organizationId,
+    accountId: publication.socialAccountId,
+    contentId: publication.contentId,
+    platform: publication.platform,
+    attempts: publication.attempts,
+    trigger,
+    status: 'failed',
+    errorCode: code,
+    durationMs: 0,
+  });
+  await deps.store
+    .recordAttempt({
+      publicationId: publication.id,
+      organizationId: publication.organizationId,
+      socialAccountId: publication.socialAccountId,
+      attempt: Math.max(1, publication.attempts),
+      trigger,
+      startedAt: now,
+      finishedAt: now,
+      result: 'failed',
+      errorCode: code,
+      nextRetryAt: null,
+    })
+    .catch((error: unknown) => console.error('[publishing] could not record the attempt', errorSummary(error)));
 }
 
 // -----------------------------------------------------------------------------
@@ -302,7 +405,14 @@ export async function verifyAccount(account: SocialAccount, deps: PublishingDeps
       expiresAt = grant.expiresAt;
       refreshed = true;
     }
-    const updated = await deps.store.updateAccount(owner, { status: 'connected', lastVerifiedAt: deps.now(), expiresAt, lastError: null, profile });
+    const updated = await deps.store.updateAccount(owner, {
+      status: 'connected',
+      lastVerifiedAt: deps.now(),
+      expiresAt,
+      lastError: null,
+      profile,
+      ...(refreshed ? { tokenRefreshedAt: deps.now(), tokenRefreshFailures: 0 } : {}),
+    });
     deps.log('account', { event: 'verified', organizationId: account.organizationId, platform: account.platform, refreshed, expiresAt: updated.expiresAt });
     return { ok: true, account: updated, refreshed };
   } catch (error) {

@@ -17,7 +17,8 @@ import { readString } from '@/lib/auth/validation';
 import { RecordNotWritableError } from '@/lib/brand/repository';
 import { CURRENT_ORG_COOKIE, getCurrentOrganization } from '@/lib/organization/current';
 import { canManageSettings } from '@/lib/organization/roles';
-import { updatePostingFrequency } from '@/lib/settings/repository';
+import { isValidTimeZone } from '@/lib/scheduler/validation';
+import { updatePostingFrequency, updateTimeZone } from '@/lib/settings/repository';
 import { parseSettingsForm, type SettingsField } from '@/lib/settings/validation';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getSupabaseEnv } from '@/lib/supabase/env';
@@ -47,6 +48,30 @@ export async function saveSettingsAction(_prev: FormState<SettingsField>, formDa
 
   refresh();
   return { message: 'Configurações salvas. A próxima geração de conteúdos já usa esta frequência.' };
+}
+
+/** Saves the organization's time zone (schedules are shown and typed in it). */
+export async function saveTimeZoneAction(_prev: FormState<'timezone'>, formData: FormData): Promise<FormState<'timezone'>> {
+  const current = await getCurrentOrganization();
+  if (!current) return { error: 'Crie ou selecione uma organização primeiro.' };
+  if (!canManageSettings(current.role)) return { error: FORBIDDEN };
+
+  const timeZone = readString(formData, 'timezone');
+  if (!isValidTimeZone(timeZone)) return { error: 'Escolha um fuso horário da lista.', fieldErrors: { timezone: 'Fuso horário inválido.' } };
+
+  try {
+    await updateTimeZone(await createClient(), current.organization.id, timeZone);
+  } catch (error) {
+    if (error instanceof RecordNotWritableError) return { error: FORBIDDEN };
+    const code = (error as { code?: string } | null)?.code;
+    if (code === '42501') return { error: FORBIDDEN };
+    if (code === '23514') return { error: 'Escolha um fuso horário da lista.', fieldErrors: { timezone: 'Fuso horário inválido.' } };
+    console.error('[settings] time zone save failed', error);
+    return { error: 'Não foi possível salvar agora. Tente novamente.' };
+  }
+
+  refresh();
+  return { message: 'Fuso horário salvo. Horários agendados passam a ser mostrados nele.' };
 }
 
 /**

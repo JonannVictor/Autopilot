@@ -21,13 +21,15 @@ import {
   failPublication,
   getSocialAccount,
   loadToken,
+  recordPublicationAttempt,
+  retryPublicationLater,
   saveConnectedAccount,
   savePublicationContainer,
   saveToken,
   updateAccount,
 } from './repository';
 import type { PublishingDeps } from './service';
-import { SecretToken } from './types';
+import { SecretToken, type PublishingAdapter } from './types';
 
 type Client = SupabaseClient<Database>;
 
@@ -74,7 +76,11 @@ export function getPublishingDeps(admin: Client): PublishingDeps | null {
   const adapter = getInstagramAdapter();
   const keys = getPublishingKeys();
   if (!adapter || !keys) return null;
+  return createPublishingDeps(admin, adapter, keys);
+}
 
+/** The service-role store with a given adapter and keys (the app's, or a test's fake platform). */
+export function createPublishingDeps(admin: Client, adapter: PublishingAdapter, keys: PublishingKeys): PublishingDeps {
   return {
     adapter,
     keys,
@@ -83,9 +89,11 @@ export function getPublishingDeps(admin: Client): PublishingDeps | null {
       saveToken: (owner, grant) => saveToken(admin, owner, encryptToken(grant.token, owner, keys), grant),
       saveAccount: (input) => saveConnectedAccount(admin, input),
       updateAccount: (owner, update) => updateAccount(admin, owner, update),
-      saveContainer: (publicationId, containerId) => savePublicationContainer(admin, publicationId, containerId),
-      complete: (publicationId, done) => completePublication(admin, publicationId, done),
-      fail: (publicationId, failure) => failPublication(admin, publicationId, failure),
+      saveContainer: (publication, containerId) => savePublicationContainer(admin, publication, containerId),
+      complete: (publication, done) => completePublication(admin, publication, done),
+      fail: (publication, failure) => failPublication(admin, publication, failure),
+      retryLater: (publication, failure) => retryPublicationLater(admin, publication, failure),
+      recordAttempt: (record) => recordPublicationAttempt(admin, record),
       stillPublishable: async (publication) => {
         const [item, creative, account] = await Promise.all([
           getContentItem(admin, publication.organizationId, publication.contentId),

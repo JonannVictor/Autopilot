@@ -41,6 +41,8 @@ O Supabase é obrigatório: sem ele, as rotas protegidas respondem 503 (falha fe
 | `AI_PROVIDER_ORDER` | servidor | Opcional. Preferência global de providers, ex.: `anthropic,openai,google` |
 | `BRAND_ANALYSIS_MODEL` | servidor | Opcional. Fixa o primeiro modelo do Brand Brain (precisa estar em `lib/ai/models.ts`) |
 | `SUPABASE_SECRET_KEY` | servidor | Só para gravar `ai_generations` (`lib/supabase/admin.ts`, server-only). Sem ela, o custo vai apenas para o log |
+| `META_INSTAGRAM_APP_ID`, `META_INSTAGRAM_APP_SECRET`, `SOCIAL_TOKEN_ENCRYPTION_KEY` | servidor | Publishing Engine (ver `.env.example`) |
+| `SCHEDULER_SECRET` | servidor | Agendador: segredo do endpoint interno, o mesmo do Vault do Supabase (32+ caracteres) |
 
 Nenhuma chave de IA é obrigatória: o app sobe sem elas, e um provider sem chave é tratado como
 indisponível pelo Router. Sem nenhuma, "Preencher com IA" responde "não disponível neste ambiente" e o
@@ -452,8 +454,8 @@ está em "Publishing Engine" (Etapa 2).
 ## Publishing Engine (Fase 7, etapa 2)
 
 Conteúdo aprovado + criativo atual aprovado + Instagram conectado → **Publicar agora** → publicação real.
-Manual nesta etapa: o usuário decide, o Autopilot publica. Sem agendador, sem renovação automática de token,
-sem Reels, carrossel, Facebook, TikTok ou LinkedIn.
+O usuário decide, o Autopilot publica: na hora ou no horário agendado (agendador, retry e renovação de token na
+[etapa 3](#agendador-fase-7-etapa-3)). Sem Reels, carrossel, Facebook, TikTok ou LinkedIn.
 
 - **API** (conferida na documentação oficial da Meta em 2026-10-02): *Instagram API with Instagram Login*
   (Business Login for Instagram), host `graph.instagram.com`, versão **v25.0** numa constante
@@ -548,6 +550,107 @@ qualquer outra coisa → `status_code` até `FINISHED` → última conferência 
 - Trigger `private.prevent_published_content_reopen`: conteúdo com publicação `published` não volta para revisão
   (e, como aprovado não é excluído — 0017 —, também não é excluído pelo usuário). `content_items.status` não muda
   ao publicar.
+
+## Agendador (Fase 7, etapa 3)
+
+Conteúdo aprovado + criativo atual aprovado + Instagram conectado → **Agendar** (data e hora no fuso da
+organização) → o agendador publica no horário, com o **mesmo** Publishing Engine do "Publicar agora". Retry
+automático só para falhas temporárias; o token do Instagram é renovado antes de expirar.
+
+**Regra de ouro:** o agendador só decide *o que precisa acontecer agora*; o Publishing Engine continua decidindo
+*como publicar*. Não existe um segundo fluxo de publicação: o worker chama `checkPublishable()` e
+`runPublication()` de `lib/publishing/service.ts`.
+
+- **Relógio:** o Supabase. `pg_cron` roda `private.invoke_scheduler()` a cada minuto; se houver algo vencido
+  (agendamento, retry, tentativa com trava expirada, token a renovar ou conexão expirada), ele chama
+  `POST /api/internal/scheduler` do app via `pg_net`, com `Authorization: Bearer <segredo>`. A URL e o segredo
+  ficam no **Supabase Vault** (`autopilot_scheduler_url`, `autopilot_scheduler_secret`), nunca na migration; sem
+  eles o job não faz nada. Minutos sem nada a fazer não chamam o app. Escolhemos *pg_cron → pg_net → endpoint
+  do app* (e não uma Edge Function) para reaproveitar o Publishing Engine em Node, com as mesmas chaves, sem
+  duplicar o adapter nem os segredos. O Vercel Cron (Hobby: 1×/dia) não é usado.
+- **Endpoint interno:** sem sessão (está em `PUBLIC_PATHS` do proxy) e sem entrada nenhuma: só o segredo
+  (`SCHEDULER_SECRET`, comparado em tempo constante) → 202 e o trabalho segue em segundo plano (`after()`, até
+  300 s). Qualquer outra chamada → 401; sem segredo configurado → 503. O que fazer vem sempre do banco (sem URL,
+  sem id vindo de fora: nada de SSRF).
+- **Worker (`lib/scheduler`):** `lock.ts` (claims atômicos), `worker.ts` (uma rodada), `retry.ts` (política),
+  `token-renewal.ts`, `repository.ts`, `validation.ts` (fusos e regras do agendamento), `types.ts` (limites),
+  `errors.ts`, `server.ts` (segredo e dependências). A cada rodada:
+  1. `public.claim_due_publications()` pega até 5 publicações vencidas (`FOR UPDATE SKIP LOCKED`: cada linha vai
+     para **um** worker), cada uma com um **lock token** novo e o criativo atual do conteúdo. Uma que não está
+     mais pronta (o trigger recusa) vira `failed` com o motivo, sem travar as outras. Uma agendada com mais de
+     **6 h** de atraso vira `failed` (`schedule_missed`) em vez de sair atrasada.
+  2. Para cada uma: `checkPublishable()` de novo (aprovado, criativo atual aprovado e com o texto atual, conta,
+     formato, legenda) → não pronta: `failed` sem chamar a Meta → pronta: `runPublication()` com a política de
+     retry (só para agendadas).
+  3. Renovação de tokens.
+- **Concorrência:** dois workers ao mesmo tempo nunca publicam o mesmo conteúdo: o claim é atômico, o índice
+  único de 0019 continua valendo, e só a tentativa que tem o lock token grava progresso (container, publicado,
+  falha, retry). Uma tentativa travada (worker caiu) é assumida depois de 10 min (`recovery`) e confere o
+  container salvo antes de criar outro — nunca publica duas vezes. Isso também recupera um "Publicar agora"
+  que travou.
+- **Retry:** só erros temporários, e só quando o adapter também os marcou como temporários (timeout, erro 5xx
+  ou temporário da Meta, imagem não baixada, limite de chamadas do app, container não pronto/expirado). No
+  máximo **4 tentativas**: no horário → +2 min → +10 min → +30 min (±20 %). Esgotou → `failed` com o código e a
+  mensagem. Permanentes (token, permissão, conta restrita/não elegível, criativo/legenda inválidos, readiness,
+  limite de 100 posts/24 h) falham na hora. "Publicar agora" continua sem retry automático (o usuário vê a
+  falha e decide).
+- **Token:** quando faltam **10 dias** ou menos para expirar (e o token tem 24 h ou mais), o worker usa o mesmo
+  `verifyAccount()` do botão "Verificar": confere a conta, renova por mais 60 dias e guarda cifrado com a mesma
+  chave. Falha permanente (190, permissão) → `needs_reauth`. Falha temporária → nova tentativa a cada 6 h;
+  persistindo a menos de 24 h do vencimento → `needs_reauth`. Conta conectada já vencida → `needs_reauth`.
+  Conta em `needs_reauth` não publica: o agendamento falha com "reconecte".
+- **Fuso horário:** `organization_settings.timezone` (IANA, padrão `America/Sao_Paulo`, editável em
+  Configurações; o banco confere em `pg_timezone_names`). O usuário digita a hora local da organização; o
+  servidor converte para o instante (`zonedLocalToUtc`, trata horário de verão) e grava `timestamptz`. Nunca
+  depende do fuso do servidor. Agendamento: de 5 min a 90 dias à frente.
+- **Rotas:** `POST /api/publishing/schedule` (`{"contentId", "scheduledFor": "YYYY-MM-DDTHH:mm"}`; mesma origem →
+  sessão → organização → owner/admin → `checkPublishable()` → horário → `public.schedule_publication`; agenda ou
+  muda o horário) e `POST /api/publishing/<id>/cancel` (só antes de começar: `scheduled`, `pending` ou `failed`).
+- **UI:** em `/content`, "Agendar"/"Reagendar" ao lado de "Publicar agora"; agendado mostra data e hora no fuso
+  da organização, a conta e o formato, com "Alterar horário", "Cancelar agendamento" e "Publicar agora"; retry
+  mostra o motivo, a próxima tentativa e "tentativa N de 4"; falha mostra a mensagem. O card acompanha a
+  publicação a partir do horário. Reabrir o conteúdo cancela o agendamento. Em `/calendar`, o card mostra
+  "Agendado 10:00", "Publicando", "Falhou" e o status vira Agendado/Publicado (o filtro de status usa isso).
+  Configurações → Redes sociais: Token válido (expira em N dias) / Renovação necessária / Reautenticação
+  necessária, e a última renovação. Configurações → Fuso horário.
+- **Observabilidade:** `[publishing] publication {…}` por tentativa (publicação, organização, conta, tentativa,
+  origem, duração, resultado, código), `[scheduler] tick {…}` por rodada (pegas, publicadas, falhas, retries,
+  não prontas, tokens renovados/falhos/expirados, duração), `[scheduler] renewal {…}` por conta e
+  `[scheduler] scheduled/cancelled {…}`. Histórico em `publication_attempts`. Nunca token, segredo, URL
+  assinada ou cabeçalho `Authorization`.
+
+### Configuração (uma vez por ambiente)
+1. `SCHEDULER_SECRET` no ambiente do app (Vercel → Production): 32+ caracteres aleatórios
+   (`node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`).
+2. O mesmo valor e a URL no Vault do Supabase (SQL Editor; não versionar):
+   `select vault.create_secret('<segredo>', 'autopilot_scheduler_secret');`
+   `select vault.create_secret('https://autopilot.hineni.agency/api/internal/scheduler', 'autopilot_scheduler_url');`
+   Para trocar: `vault.update_secret(<id>, '<novo>')` e atualizar a variável na Vercel.
+3. Conferir: `select * from cron.job;` (job `autopilot-scheduler`, `* * * * *`) e, depois de algo vencer,
+   `select status_code, created from net._http_response order by created desc limit 5;` (202).
+
+### Estados e regras (0020)
+- `publications.status`: `scheduled` (aguardando o horário) · `pending` (falha temporária aguardando
+  `next_retry_at`) · `publishing` (uma tentativa com `locked_at` + `lock_token`) · `published` (final) · `failed`
+  (final para a automação; o usuário tenta de novo ou reagenda) · `cancelled` (final).
+- Transições (trigger `private.enforce_publication_rules`, vale também para o backend): nasce `scheduled` ou
+  `publishing`; `scheduled → publishing | failed | cancelled` (e novo horário); `pending → scheduled | publishing |
+  failed | cancelled`; `publishing → published | failed | pending | cancelled`; `failed → scheduled | publishing |
+  pending | cancelled`. Entrar em `scheduled` ou `publishing` confere a prontidão no banco.
+- Novas colunas: `publications.next_retry_at`, `publications.lock_token`; `social_accounts.token_refreshed_at`,
+  `token_refresh_attempted_at`, `token_refresh_failures`; `organization_settings.timezone`.
+- `publication_attempts`: uma linha por tentativa (manual, agendada, retry, recuperação): início, fim, resultado,
+  código interno, números do erro da Meta, próxima tentativa. Membros leem; só o backend escreve.
+- Funções (só service role): `schedule_publication`, `claim_due_publications`, `claim_token_refresh`;
+  `reserve_publication` agora também assume uma agendada ou em retry ("Publicar agora" sem retry automático).
+- Trigger `private.cancel_publications_on_reopen`: reabrir conteúdo aprovado cancela o agendamento
+  (`content_reopened`).
+- Cron: `autopilot-scheduler` (a cada minuto) e `autopilot-cron-cleanup` (apaga o histórico do cron com mais de
+  7 dias).
+- 0021: `grant update (timezone)` em `organization_settings` para `authenticated` (as colunas editáveis têm grant
+  por coluna desde 0004; a RLS continua limitando a owner/admin).
+- 0022: `execute` de `private.publication_rule_code` para `service_role` (o claim usa para registrar por que uma
+  publicação não estava pronta).
 
 ## Camada de IA (`lib/ai`)
 
@@ -677,6 +780,12 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   "incerta", erros da Meta mapeados sem vazar a resposta, token fora da URL) e o serviço com store em memória
   (registro, falha + conta para reconectar, conteúdo mudou, tentativa incerta, logs sem token nem URL assinada,
   conectar e verificar com renovação só após 24 h).
+  Agendador (`scheduler.test.ts`): política de retry (atrasos, variação, limite, temporário × permanente), fusos
+  (conversão, horário de verão, formato), regras do agendamento, o worker com store em memória (agendado →
+  publicado, retry até publicar, 4ª falha final, permanente falha na hora, não pronto falha sem chamar a Meta,
+  "Publicar agora" travado recuperado uma vez, dois workers → uma publicação, tentativa assumida não grava),
+  renovação de token (renova, revogado → reconectar, temporário conta e desiste perto do vencimento), segredo do
+  endpoint interno e as views (agendado, retry, status do calendário, estado do token).
   Revisão e calendário (`content-review.test.ts`): roles, o que bloqueia a aprovação, exclusão de aprovado,
   limites da data, histórico (IA × edição manual), formulários de aprovação e de data (campos forjados
   ignorados) e o calendário (parâmetros da URL, intervalos de mês/semana/dia, navegação, filtros).
@@ -726,6 +835,14 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
     falha **sem chamar a Meta** e retry, `/settings` (member só vê, sem token no HTML, member não desconecta, owner
     desconecta), JSON sem segredos e o state do OAuth (forjado, de outro site, de outro usuário, cancelado, uso único).
     Os testes que exigem o app configurado rodam com valores **fictícios** da Meta no ambiente do `next start`.
+  - `tests/integration/scheduler.test.ts`: 0020 com o Supabase real e uma Meta **falsa** (o store real do
+    Publishing Engine, o worker restrito à organização de teste): agendado → worker → publicado com histórico;
+    falha temporária → retry → publicado; permanente → falhou; dois/três workers no mesmo instante → uma chamada à
+    plataforma; trava expirada assumida com lock token novo; conteúdo sem prontidão bloqueado; reabrir cancela;
+    atraso de 6 h → `schedule_missed`; transições recusadas; cancelar; só service role chama as funções; token perto
+    do vencimento → renovado; renovação falha → `needs_reauth` e o agendamento não sai; conta vencida; fuso
+    horário (válido, inválido, member). Por HTTP: endpoint interno recusa sem o segredo (sem redirecionar para o
+    login), "Agendar" (origem, sessão, member, sem conta, horário cedo/longe, agendar, card, cancelar).
   - `tests/integration/brand-analysis-app.test.ts`: "Preencher com IA" por HTTP: origem, sessão,
     member, URLs maliciosas, payload arbitrário, análise sem salvar, aprovação com dados editados,
     recarregar, sem duplicar serviços, `organization_id` adulterado e outra organização. A aprovação
@@ -743,7 +860,13 @@ Os testes criam e apagam as próprias organizações (todas chamadas `Org A …`
 quantas vezes quiser. As contas de teste **não podem ser donas de organizações reais**: se uma delas
 for owner de outra organização, os testes param sem apagar nada.
 
+Testes **live** (publicam de verdade; nunca rodam sozinhos): `TEST_INSTAGRAM_PUBLISH=1`
+(`tests/live/instagram-publish.live.test.ts`, um post) e `TEST_INSTAGRAM_SCHEDULER=1`
+(`tests/live/instagram-scheduler.live.test.ts`, um **story** agendado publicado pelo worker; com
+`TEST_INSTAGRAM_SCHEDULER_VIA_CRON=1` espera o cron de produção publicar). A API com Instagram Login não apaga
+nem oculta mídia: apague o teste no app (o story some sozinho em 24 h).
+
 ## Próximo passo
-Publishing Engine, Etapa 3: agendamento (`approved` + `scheduled_at` → agendador → publicar), retry automático e
-renovação de token. Antes de abrir para clientes: App Review (Advanced Access) e Business Verification na Meta, com
+Agendador (etapa 3) em validação com publicação real agendada. Depois: vídeo (Reels), carrossel, métricas e
+outras redes. Antes de abrir para clientes: App Review (Advanced Access) e Business Verification na Meta, com
 as URLs de *Deauthorize* e *Data deletion*.

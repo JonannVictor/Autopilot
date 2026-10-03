@@ -15,8 +15,16 @@ export type Platform = (typeof PLATFORMS)[number];
 export const SOCIAL_ACCOUNT_STATUSES = ['connected', 'needs_reauth', 'disconnected'] as const;
 export type SocialAccountStatus = (typeof SOCIAL_ACCOUNT_STATUSES)[number];
 
-export const PUBLICATION_STATUSES = ['pending', 'publishing', 'published', 'failed', 'cancelled'] as const;
+/**
+ * scheduled: waiting for its time · pending: a transient failure waiting for an
+ * automatic retry · publishing: an attempt holds it · published / cancelled:
+ * final · failed: final for the automation (a user can try again).
+ */
+export const PUBLICATION_STATUSES = ['scheduled', 'pending', 'publishing', 'published', 'failed', 'cancelled'] as const;
 export type PublicationStatus = (typeof PUBLICATION_STATUSES)[number];
+
+/** Where an attempt came from: "Publicar agora", the scheduled time, an automatic retry, or a takeover of a stale attempt. */
+export type AttemptTrigger = 'manual' | 'scheduled' | 'retry' | 'recovery';
 
 /** What is published: a single image in the feed or as a story. */
 export const PUBLICATION_FORMATS = ['feed_image', 'story_image'] as const;
@@ -37,6 +45,10 @@ export type SocialAccount = {
   lastVerifiedAt: string | null;
   lastErrorCode: string | null;
   lastErrorMessage: string | null;
+  /** Last automatic renewal of the token, last renewal attempt and failures in a row (scheduler). */
+  tokenRefreshedAt: string | null;
+  tokenRefreshAttemptedAt: string | null;
+  tokenRefreshFailures: number;
   updatedAt: string;
 };
 
@@ -49,7 +61,10 @@ export type Publication = {
   platform: Platform;
   format: PublicationFormat;
   status: PublicationStatus;
+  /** When a scheduled publication goes out (null: published on demand). */
   scheduledFor: string | null;
+  /** When a transient failure is tried again (status pending). */
+  nextRetryAt: string | null;
   startedAt: string | null;
   completedAt: string | null;
   containerId: string | null;
@@ -61,6 +76,8 @@ export type Publication = {
   lastErrorCode: string | null;
   lastErrorMessage: string | null;
   lockedAt: string | null;
+  /** Owner of the running attempt: only it records progress (backend only, never shown). */
+  lockToken: string | null;
   requestedBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -69,6 +86,12 @@ export type Publication = {
 /** How /settings shows a platform's connection. */
 export type ConnectionState = 'not_connected' | 'connected' | 'action_required';
 
+/**
+ * The token of a connected account: valid; inside the renewal window (renewed
+ * automatically before it expires); or a new connection is needed.
+ */
+export type TokenState = 'valid' | 'renewal_due' | 'reauth_required';
+
 export type SocialAccountView = {
   platform: Platform;
   state: ConnectionState;
@@ -76,12 +99,18 @@ export type SocialAccountView = {
   connectedAt: string | null;
   lastVerifiedAt: string | null;
   expiresAt: string | null;
+  /** null when not connected. */
+  tokenState: TokenState | null;
+  /** Whole days until the token expires (null: unknown or not connected). */
+  tokenDaysLeft: number | null;
+  /** Last automatic renewal. */
+  tokenRefreshedAt: string | null;
   /** Why an action is required (our own message, never a provider payload). */
   message: string | null;
 };
 
-/** Progress of a running publication, derived from what is saved. */
-export type PublicationStage = 'uploading' | 'publishing' | 'done' | 'failed';
+/** Progress of a publication, derived from what is saved (waiting: scheduled or waiting for a retry). */
+export type PublicationStage = 'waiting' | 'uploading' | 'publishing' | 'done' | 'failed';
 
 /** What the /content card shows of a publication (polled while it runs). */
 export type PublicationView = {
@@ -90,10 +119,14 @@ export type PublicationView = {
   stage: PublicationStage;
   format: PublicationFormat;
   accountName: string | null;
+  scheduledFor: string | null;
+  nextRetryAt: string | null;
   startedAt: string | null;
   completedAt: string | null;
   permalink: string | null;
   attempts: number;
+  /** Attempts the automation makes (scheduled publications only). */
+  maxAttempts: number | null;
   errorCode: string | null;
   message: string | null;
 };

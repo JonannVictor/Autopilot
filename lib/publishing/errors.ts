@@ -29,6 +29,8 @@ export type PublishingErrorCode =
   | 'oauth_denied'
   | 'oauth_state_invalid'
   | 'oauth_failed'
+  | 'schedule_missed'
+  | 'content_reopened'
   | 'unexpected';
 
 export const PUBLISHING_ERROR_MESSAGES: Record<PublishingErrorCode, string> = {
@@ -56,6 +58,8 @@ export const PUBLISHING_ERROR_MESSAGES: Record<PublishingErrorCode, string> = {
   oauth_denied: 'A conexão foi cancelada no Instagram.',
   oauth_state_invalid: 'A conexão expirou ou não começou nesta sessão. Comece de novo em Configurações.',
   oauth_failed: 'Não foi possível concluir a conexão com o Instagram. Tente novamente.',
+  schedule_missed: 'O horário agendado passou há mais de 6 horas sem que a publicação saísse. Nada foi publicado: reagende ou publique agora.',
+  content_reopened: 'O conteúdo foi reaberto para revisão e o agendamento foi cancelado.',
   unexpected: 'Ocorreu um erro inesperado na publicação.',
 };
 
@@ -105,6 +109,22 @@ export class PublishingError extends Error {
 
 /** Codes that need the account to be reconnected (the stored token is no longer useful). */
 export const REAUTH_CODES: readonly PublishingErrorCode[] = ['token_expired', 'missing_permission', 'account_not_eligible'];
+
+/**
+ * A short description of an unexpected error for the server log: the message
+ * and code of an Error or of a database error (Postgres messages name the
+ * constraint, never the row; the row goes to "details", which is left out).
+ * Never a token: those only live in SecretToken.
+ */
+export function errorSummary(error: unknown): string {
+  if (error instanceof Error) return error.message.slice(0, 200);
+  if (typeof error === 'object' && error !== null) {
+    const { message, code } = error as { message?: unknown; code?: unknown };
+    const text = [typeof code === 'string' ? code : null, typeof message === 'string' ? message : null].filter(Boolean).join(' ');
+    if (text) return text.slice(0, 200);
+  }
+  return 'unknown';
+}
 
 /** Any failure collapsed into a stored code. */
 export function publishingErrorCode(error: unknown): PublishingErrorCode {

@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { classifyInstagramError, INSTAGRAM_API_VERSION, InstagramAdapter } from '@/lib/publishing/adapters/instagram';
 import { createOAuthState, decryptToken, deriveKeys, encryptToken, verifyOAuthState } from '@/lib/publishing/crypto';
 import { PublishingError, publishingErrorMessage } from '@/lib/publishing/errors';
+import type { AttemptRecord } from '@/lib/publishing/repository';
 import { checkPublishable, connectAccount, runPublication, verifyAccount, type PublishingDeps } from '@/lib/publishing/service';
 import { SecretToken, type Publication, type PublishingAdapter, type SocialAccount } from '@/lib/publishing/types';
 import {
@@ -158,6 +159,9 @@ function account(overrides: Partial<SocialAccount> = {}): SocialAccount {
     lastVerifiedAt: '2026-10-01T10:00:00.000Z',
     lastErrorCode: null,
     lastErrorMessage: null,
+    tokenRefreshedAt: null,
+    tokenRefreshAttemptedAt: null,
+    tokenRefreshFailures: 0,
     updatedAt: '2026-10-01T10:00:00.000Z',
     ...overrides,
   };
@@ -169,7 +173,10 @@ describe('views and checklist', () => {
   it('shows the connection state without secrets', () => {
     expect(socialAccountView(null, NOW).state).toBe('not_connected');
     expect(socialAccountView(account({ status: 'disconnected' }), NOW).state).toBe('not_connected');
-    expect(socialAccountView(account(), NOW)).toMatchObject({ state: 'connected', accountName: 'hineni.teste', message: null });
+    expect(socialAccountView(account(), NOW)).toMatchObject({ state: 'connected', accountName: 'hineni.teste', message: null, tokenState: 'valid', tokenDaysLeft: 58 });
+    expect(socialAccountView(account({ expiresAt: '2026-10-09T12:00:00.000Z' }), NOW)).toMatchObject({ state: 'connected', tokenState: 'renewal_due', tokenDaysLeft: 7 });
+    expect(socialAccountView(account({ status: 'needs_reauth' }), NOW).tokenState).toBe('reauth_required');
+    expect(socialAccountView(null, NOW).tokenState).toBeNull();
     expect(socialAccountView(account({ expiresAt: '2026-10-01T00:00:00.000Z' }), NOW)).toMatchObject({ state: 'action_required', message: publishingErrorMessage('token_expired') });
     expect(socialAccountView(account({ status: 'needs_reauth', lastErrorCode: 'missing_permission' }), NOW)).toMatchObject({
       state: 'action_required',
@@ -226,6 +233,7 @@ function publication(overrides: Partial<Publication> = {}): Publication {
     format: 'feed_image',
     status: 'publishing',
     scheduledFor: null,
+    nextRetryAt: null,
     startedAt: new Date(NOW).toISOString(),
     completedAt: null,
     containerId: null,
@@ -237,6 +245,7 @@ function publication(overrides: Partial<Publication> = {}): Publication {
     lastErrorCode: null,
     lastErrorMessage: null,
     lockedAt: new Date(NOW).toISOString(),
+    lockToken: '99999999-9999-4999-8999-999999999999',
     requestedBy: null,
     createdAt: new Date(NOW).toISOString(),
     updatedAt: new Date(NOW).toISOString(),
@@ -590,6 +599,7 @@ function memoryDeps(fakeAdapter: Partial<PublishingAdapter>, options: { tokenIss
     account: account(),
     publication: publication(),
     savedTokens: 0,
+    attempts: [] as AttemptRecord[],
   };
   const deps: PublishingDeps = {
     adapter: { platform: 'instagram', supports: publicationFormatFor, ...fakeAdapter } as PublishingAdapter,
@@ -610,19 +620,34 @@ function memoryDeps(fakeAdapter: Partial<PublishingAdapter>, options: { tokenIss
           ...(update.status ? { status: update.status } : {}),
           ...(update.lastError !== undefined ? { lastErrorCode: update.lastError?.code ?? null, lastErrorMessage: update.lastError?.message ?? null } : {}),
           ...(update.expiresAt !== undefined ? { expiresAt: update.expiresAt?.toISOString() ?? null } : {}),
+          ...(update.tokenRefreshedAt ? { tokenRefreshedAt: update.tokenRefreshedAt.toISOString() } : {}),
+          ...(update.tokenRefreshFailures !== undefined ? { tokenRefreshFailures: update.tokenRefreshFailures } : {}),
         };
         return state.account;
       },
-      saveContainer: async (_id, containerId) => {
+      saveContainer: async (_held, containerId) => {
         state.publication = { ...state.publication, containerId };
       },
-      complete: async (_id, done) => {
+      complete: async (_held, done) => {
         if (options.completeFails) throw new Error('db down');
         state.publication = { ...state.publication, ...done, status: 'published', completedAt: new Date(NOW).toISOString() };
         return state.publication;
       },
-      fail: async (_id, failure) => {
-        state.publication = { ...state.publication, status: 'failed', lastErrorCode: failure.code, lastErrorMessage: failure.message };
+      fail: async (_held, failure) => {
+        state.publication = { ...state.publication, status: 'failed', lastErrorCode: failure.code, lastErrorMessage: failure.message, lockToken: null };
+      },
+      retryLater: async (_held, failure) => {
+        state.publication = {
+          ...state.publication,
+          status: 'pending',
+          nextRetryAt: failure.nextRetryAt.toISOString(),
+          lastErrorCode: failure.code,
+          lastErrorMessage: failure.message,
+          lockToken: null,
+        };
+      },
+      recordAttempt: async (record) => {
+        state.attempts.push(record);
       },
       stillPublishable: async () => options.still ?? true,
     },
@@ -653,6 +678,36 @@ describe('runPublication', () => {
     expect(joined).toContain('"permalink":"https://www.instagram.com/p/X/"');
     expect(joined).not.toContain(TOKEN_VALUE);
     expect(joined).not.toContain('SIGNED-URL-TOKEN');
+    // History: one manual attempt, published.
+    expect(state.attempts).toHaveLength(1);
+    expect(state.attempts[0]).toMatchObject({ attempt: 1, trigger: 'manual', result: 'published', errorCode: null, nextRetryAt: null });
+    expect(JSON.stringify(state.attempts)).not.toContain(TOKEN_VALUE);
+    expect(JSON.stringify(state.attempts)).not.toContain('SIGNED-URL-TOKEN');
+  });
+
+  it('schedules a retry for a transient failure when the scheduler asks, and fails a permanent one at once', async () => {
+    const retryAt = new Date(NOW + 120_000);
+    const retry = vi.fn(() => retryAt);
+    const transient = memoryDeps({ publish: async () => Promise.reject(new PublishingError('meta_error', { retryable: true, detail: { code: 2, status: 500, traceId: 'Abc_1' } })) });
+    const result = await runPublication(
+      { publication: transient.state.publication, plan: plan(), creativeOrigin: { provider: null, model: null }, trigger: 'scheduled', retry },
+      transient.deps,
+    );
+    expect(result).toEqual({ status: 'retry_scheduled', code: 'meta_error', nextRetryAt: retryAt });
+    expect(retry).toHaveBeenCalledWith({ attempts: 1, code: 'meta_error', retryable: true });
+    expect(transient.state.publication).toMatchObject({ status: 'pending', nextRetryAt: retryAt.toISOString(), lastErrorCode: 'meta_error' });
+    expect(transient.state.attempts[0]).toMatchObject({ trigger: 'scheduled', result: 'retry_scheduled', errorCode: 'meta_error', platform: { code: 2, status: 500, traceId: 'Abc_1' } });
+
+    // The policy says no more attempts: failed.
+    const last = memoryDeps({ publish: async () => Promise.reject(new PublishingError('timeout', { retryable: true })) });
+    expect(
+      await runPublication({ publication: last.state.publication, plan: plan(), creativeOrigin: { provider: null, model: null }, trigger: 'retry', retry: () => null }, last.deps),
+    ).toEqual({ status: 'failed', code: 'timeout' });
+    expect(last.state.publication.status).toBe('failed');
+
+    // Without a policy ("Publicar agora") a transient failure is final too.
+    const manual = memoryDeps({ publish: async () => Promise.reject(new PublishingError('meta_error', { retryable: true })) });
+    expect((await runPublication({ publication: manual.state.publication, plan: plan(), creativeOrigin: { provider: null, model: null } }, manual.deps)).status).toBe('failed');
   });
 
   it('records a failure and flags the account when the token is no longer valid', async () => {
@@ -730,6 +785,7 @@ describe('accounts', () => {
     const result = await verifyAccount(old.state.account, old.deps);
     expect(result).toMatchObject({ ok: true, refreshed: true });
     expect(old.state.savedTokens).toBe(1);
+    expect(old.state.account).toMatchObject({ tokenRefreshedAt: new Date(NOW).toISOString(), tokenRefreshFailures: 0 });
 
     refresh.mockClear();
     const fresh = memoryDeps({ refresh, verify }, { tokenIssuedAt: new Date(NOW - 3_600_000).toISOString() });

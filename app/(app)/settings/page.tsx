@@ -5,6 +5,7 @@ import { SignOutButton } from '@/components/auth/sign-out-button';
 import { DeleteAccount } from '@/components/settings/delete-account';
 import { FrequencyForm } from '@/components/settings/frequency-form';
 import { SocialAccounts } from '@/components/settings/social-accounts';
+import { TimeZoneForm } from '@/components/settings/timezone-form';
 import { PageHeader } from '@/components/ui/page-header';
 import { FORMAT_ICONS } from '@/components/ui/visuals';
 import { getSoleOwnedOrganizations } from '@/lib/account/deletion';
@@ -15,6 +16,7 @@ import { getSocialAccount } from '@/lib/publishing/repository';
 import { isInstagramConfigured } from '@/lib/publishing/server';
 import type { SocialAccountView } from '@/lib/publishing/types';
 import { socialAccountView } from '@/lib/publishing/validation';
+import { timeZoneLabel, timeZoneOptionLabel, timeZoneOptions } from '@/lib/scheduler/validation';
 import { FREQUENCY_KEYS, FREQUENCY_LABELS, weeklyTotal } from '@/lib/settings/frequency';
 import { getOrganizationSettings, type OrganizationSettings } from '@/lib/settings/repository';
 import { STRATEGY_PERIOD_DAYS } from '@/lib/strategy/constants';
@@ -98,12 +100,43 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </div>
         </section>
 
+        <section className="settings-section" id="fuso-horario" aria-labelledby="timezone-title">
+          <div className="settings-section-head">
+            <h2 id="timezone-title">Fuso horário</h2>
+            <p className="hint">
+              Os horários de publicação são escolhidos e mostrados neste fuso. Mudar o fuso não muda quando uma publicação
+              agendada sai, só como o horário aparece.
+            </p>
+          </div>
+          <div className="settings-section-body">
+            {!settings ? (
+              <div className="alert error" role="alert">
+                Não foi possível carregar as configurações agora. Recarregue a página em instantes.
+              </div>
+            ) : canManage ? (
+              <TimeZoneForm
+                timeZone={settings.timeZone}
+                options={timeZoneOptions().map((zone) => ({ value: zone, label: timeZoneOptionLabel(zone) }))}
+              />
+            ) : (
+              <dl className="info-list">
+                <div>
+                  <dt>Fuso horário</dt>
+                  <dd>
+                    {timeZoneOptionLabel(settings.timeZone)} · {timeZoneLabel(settings.timeZone)}
+                  </dd>
+                </div>
+              </dl>
+            )}
+          </div>
+        </section>
+
         <section className="settings-section" id="redes-sociais" aria-labelledby="social-title">
           <div className="settings-section-head">
             <h2 id="social-title">Redes sociais</h2>
             <p className="hint">
               Contas onde o Autopilot publica conteúdos aprovados. Nesta etapa: Instagram (conta profissional), post e story com
-              imagem única, publicados quando você clicar em &quot;Publicar agora&quot;.
+              imagem única, publicados na hora (&quot;Publicar agora&quot;) ou no horário agendado.
             </p>
           </div>
           <div className="settings-section-body">

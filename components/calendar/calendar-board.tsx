@@ -22,6 +22,8 @@ export type CalendarEntry = {
   objective: ContentObjective | null;
   status: ContentStatus;
   plannedDate: string | null;
+  /** The live publication, in words ("Agendado 10:00", "Publicado", "Falhou"). */
+  publication: { tone: 'scheduled' | 'published' | 'failed'; label: string } | null;
 };
 
 const FORMAT_LABEL: Record<string, string> = { ...CONTENT_FORMAT_LABELS, carousel: 'Carrossel' };
@@ -189,12 +191,16 @@ function EntryCard({ entry, size, movable, today, maxDate }: { entry: CalendarEn
         <span className="calendar-entry-format">{format}</span>
         <span className="calendar-entry-title">{entry.title}</span>
         <span className={`calendar-entry-status status-${entry.status}`}>{STATUS_LABELS[entry.status]}</span>
+        {entry.publication && entry.publication.tone !== 'published' && (
+          <span className={`calendar-entry-publication is-${entry.publication.tone}`}>{entry.publication.label}</span>
+        )}
         {size === 'full' && entry.pillar && <span className="calendar-entry-pillar">{entry.pillar}</span>}
       </summary>
       <div className="calendar-popover">
         <strong>{entry.title}</strong>
         <p className="hint">
           {format} · {entry.plannedDate ? formatPlannedDate(entry.plannedDate) : 'sem data'} · {STATUS_LABELS[entry.status]}
+          {entry.publication && ` · Instagram: ${entry.publication.label}`}
           {entry.pillar && ` · Pilar: ${entry.pillar}`}
           {entry.objective && ` · ${OBJECTIVE_LABELS[entry.objective]}`}
         </p>

@@ -18,6 +18,7 @@ import {
   PUBLICATION_STATUSES,
   SOCIAL_ACCOUNT_STATUSES,
   type AccountProfile,
+  type AttemptTrigger,
   type Platform,
   type Publication,
   type PublicationFormat,
@@ -29,9 +30,9 @@ import {
 type Client = SupabaseClient<Database>;
 
 const ACCOUNT_COLUMNS =
-  'id, organization_id, platform, external_account_id, account_name, account_type, status, permissions, connected_at, connected_by, expires_at, last_verified_at, last_error_code, last_error_message, updated_at';
+  'id, organization_id, platform, external_account_id, account_name, account_type, status, permissions, connected_at, connected_by, expires_at, last_verified_at, last_error_code, last_error_message, token_refreshed_at, token_refresh_attempted_at, token_refresh_failures, updated_at';
 const PUBLICATION_COLUMNS =
-  'id, organization_id, content_id, creative_id, social_account_id, platform, format, status, scheduled_for, started_at, completed_at, container_id, media_id, permalink, account_name, external_account_id, attempts, last_error_code, last_error_message, locked_at, requested_by, created_at, updated_at';
+  'id, organization_id, content_id, creative_id, social_account_id, platform, format, status, scheduled_for, next_retry_at, started_at, completed_at, container_id, media_id, permalink, account_name, external_account_id, attempts, last_error_code, last_error_message, locked_at, lock_token, requested_by, created_at, updated_at';
 
 type AccountRow = Omit<Tables<'social_accounts'>, 'created_at'>;
 type PublicationRow = Tables<'publications'>;
@@ -52,6 +53,9 @@ export function toSocialAccount(row: AccountRow): SocialAccount {
     lastVerifiedAt: row.last_verified_at,
     lastErrorCode: row.last_error_code,
     lastErrorMessage: row.last_error_message,
+    tokenRefreshedAt: row.token_refreshed_at,
+    tokenRefreshAttemptedAt: row.token_refresh_attempted_at,
+    tokenRefreshFailures: row.token_refresh_failures,
     updatedAt: row.updated_at,
   };
 }
@@ -67,6 +71,7 @@ export function toPublication(row: PublicationRow): Publication {
     format: (PUBLICATION_FORMATS as readonly string[]).includes(row.format) ? (row.format as PublicationFormat) : 'feed_image',
     status: (PUBLICATION_STATUSES as readonly string[]).includes(row.status) ? (row.status as PublicationStatus) : 'failed',
     scheduledFor: row.scheduled_for,
+    nextRetryAt: row.next_retry_at,
     startedAt: row.started_at,
     completedAt: row.completed_at,
     containerId: row.container_id,
@@ -78,6 +83,7 @@ export function toPublication(row: PublicationRow): Publication {
     lastErrorCode: row.last_error_code,
     lastErrorMessage: row.last_error_message,
     lockedAt: row.locked_at,
+    lockToken: row.lock_token,
     requestedBy: row.requested_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -173,6 +179,8 @@ export async function saveConnectedAccount(
         last_verified_at: now.toISOString(),
         last_error_code: null,
         last_error_message: null,
+        token_refresh_attempted_at: null,
+        token_refresh_failures: 0,
       },
       { onConflict: 'organization_id,platform' },
     )
@@ -219,6 +227,9 @@ export type AccountUpdate = {
   lastVerifiedAt?: Date;
   lastError?: { code: string; message: string } | null;
   profile?: AccountProfile;
+  /** A renewal went through (the scheduler or "Verificar"). */
+  tokenRefreshedAt?: Date;
+  tokenRefreshFailures?: number;
 };
 
 export async function updateAccount(admin: Client, owner: TokenOwner, update: AccountUpdate): Promise<SocialAccount> {
@@ -234,6 +245,8 @@ export async function updateAccount(admin: Client, owner: TokenOwner, update: Ac
     values.account_name = update.profile.accountName;
     values.account_type = update.profile.accountType;
   }
+  if (update.tokenRefreshedAt) values.token_refreshed_at = update.tokenRefreshedAt.toISOString();
+  if (update.tokenRefreshFailures !== undefined) values.token_refresh_failures = Math.min(1000, Math.max(0, update.tokenRefreshFailures));
   const { data, error } = await admin
     .from('social_accounts')
     .update(values)
@@ -313,13 +326,20 @@ export async function reservePublication(admin: Client, input: ReserveInput): Pr
   return row ? toPublication(row) : null;
 }
 
+/** The attempt that holds a publication: its id and its lock token (0020). */
+export type HeldPublication = Pick<Publication, 'id' | 'lockToken'>;
+
+type Filterable<T> = { eq(column: string, value: string): T; is(column: string, value: null): T };
+
+/** Only the attempt holding the lock token writes (a taken-over attempt finds no row). */
+function heldBy<T extends Filterable<T>>(query: T, publication: HeldPublication): T {
+  const held = query.eq('id', publication.id).eq('status', 'publishing');
+  return publication.lockToken ? held.eq('lock_token', publication.lockToken) : held.is('lock_token', null);
+}
+
 /** Saves the container of the running attempt (before the final publish call). */
-export async function savePublicationContainer(admin: Client, publicationId: string, containerId: string): Promise<void> {
-  const { data, error } = await admin
-    .from('publications')
-    .update({ container_id: containerId, locked_at: new Date().toISOString() })
-    .eq('id', publicationId)
-    .eq('status', 'publishing')
+export async function savePublicationContainer(admin: Client, publication: HeldPublication, containerId: string): Promise<void> {
+  const { data, error } = await heldBy(admin.from('publications').update({ container_id: containerId, locked_at: new Date().toISOString() }), publication)
     .select('id')
     .maybeSingle();
   if (error) throw error;
@@ -328,13 +348,12 @@ export async function savePublicationContainer(admin: Client, publicationId: str
 
 export async function completePublication(
   admin: Client,
-  publicationId: string,
+  publication: HeldPublication,
   done: { containerId: string; mediaId: string | null; permalink: string | null; accountName: string; externalAccountId: string },
   now = new Date(),
 ): Promise<Publication> {
-  const { data, error } = await admin
-    .from('publications')
-    .update({
+  const { data, error } = await heldBy(
+    admin.from('publications').update({
       status: 'published',
       container_id: done.containerId,
       media_id: done.mediaId,
@@ -343,28 +362,123 @@ export async function completePublication(
       external_account_id: done.externalAccountId,
       completed_at: now.toISOString(),
       locked_at: null,
+      lock_token: null,
+      next_retry_at: null,
       last_error_code: null,
       last_error_message: null,
-    })
-    .eq('id', publicationId)
-    .eq('status', 'publishing')
+    }),
+    publication,
+  )
     .select(PUBLICATION_COLUMNS)
     .single();
   if (error) throw error;
   return toPublication(data);
 }
 
-export async function failPublication(admin: Client, publicationId: string, failure: { code: string; message: string }, now = new Date()): Promise<void> {
-  const { error } = await admin
-    .from('publications')
-    .update({
+export async function failPublication(admin: Client, publication: HeldPublication, failure: { code: string; message: string }, now = new Date()): Promise<void> {
+  const { error } = await heldBy(
+    admin.from('publications').update({
       status: 'failed',
       last_error_code: failure.code,
       last_error_message: failure.message.slice(0, 300),
       completed_at: now.toISOString(),
       locked_at: null,
-    })
-    .eq('id', publicationId)
-    .eq('status', 'publishing');
+      lock_token: null,
+      next_retry_at: null,
+    }),
+    publication,
+  );
   if (error) throw error;
+}
+
+/** A transient failure of a scheduled publication: it waits for an automatic retry (status pending). */
+export async function retryPublicationLater(
+  admin: Client,
+  publication: HeldPublication,
+  failure: { code: string; message: string; nextRetryAt: Date },
+): Promise<void> {
+  const { error } = await heldBy(
+    admin.from('publications').update({
+      status: 'pending',
+      next_retry_at: failure.nextRetryAt.toISOString(),
+      last_error_code: failure.code,
+      last_error_message: failure.message.slice(0, 300),
+      locked_at: null,
+      lock_token: null,
+    }),
+    publication,
+  );
+  if (error) throw error;
+}
+
+export type AttemptResult = 'published' | 'failed' | 'retry_scheduled' | 'uncertain';
+
+export type AttemptRecord = {
+  publicationId: string;
+  organizationId: string;
+  socialAccountId: string | null;
+  attempt: number;
+  trigger: AttemptTrigger;
+  startedAt: Date;
+  finishedAt: Date;
+  result: AttemptResult;
+  errorCode: string | null;
+  /** The platform's error numbers (support only). */
+  platform?: { status?: number; code?: number; subcode?: number; traceId?: string };
+  nextRetryAt: Date | null;
+};
+
+const TRACE = /^[A-Za-z0-9_-]{1,60}$/;
+
+/** One row of publication_attempts (history). Never a token, a URL or a header. */
+export async function recordPublicationAttempt(admin: Client, record: AttemptRecord): Promise<void> {
+  const int = (value: number | undefined) => (Number.isInteger(value) ? (value as number) : null);
+  const { error } = await admin.from('publication_attempts').insert({
+    publication_id: record.publicationId,
+    organization_id: record.organizationId,
+    social_account_id: record.socialAccountId,
+    attempt: Math.min(1000, Math.max(1, record.attempt)),
+    trigger: record.trigger,
+    started_at: record.startedAt.toISOString(),
+    finished_at: record.finishedAt.toISOString(),
+    result: record.result,
+    error_code: record.errorCode,
+    platform_status: int(record.platform?.status),
+    platform_code: int(record.platform?.code),
+    platform_subcode: int(record.platform?.subcode),
+    platform_trace: record.platform?.traceId && TRACE.test(record.platform.traceId) ? record.platform.traceId : null,
+    next_retry_at: record.nextRetryAt?.toISOString() ?? null,
+  });
+  if (error) throw error;
+}
+
+export type PublicationAttempt = {
+  attempt: number;
+  trigger: AttemptTrigger;
+  startedAt: string;
+  finishedAt: string;
+  result: AttemptResult;
+  errorCode: string | null;
+  nextRetryAt: string | null;
+};
+
+/** The attempts of one publication, newest first (as the user: RLS). */
+export async function listPublicationAttempts(client: Client, organizationId: string, publicationId: string, { limit = 20 } = {}): Promise<PublicationAttempt[]> {
+  const { data, error } = await client
+    .from('publication_attempts')
+    .select('attempt, trigger, started_at, finished_at, result, error_code, next_retry_at')
+    .eq('organization_id', organizationId)
+    .eq('publication_id', publicationId)
+    .order('started_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data ?? []).map((row) => ({
+    attempt: row.attempt,
+    trigger: row.trigger as AttemptTrigger,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    result: row.result as AttemptResult,
+    errorCode: row.error_code,
+    nextRetryAt: row.next_retry_at,
+  }));
 }

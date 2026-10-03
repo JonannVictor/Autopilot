@@ -4,6 +4,7 @@
 // Dates are date-only strings (YYYY-MM-DD), like content_items.planned_date.
 
 import { addDays, isIsoDate } from '@/lib/content/review';
+import type { PublicationStatus } from '@/lib/publishing/types';
 import type { ContentStatus, ContentType } from '@/types/domain';
 
 export const CALENDAR_VIEWS = ['month', 'week', 'day'] as const;
@@ -109,6 +110,19 @@ export function shiftDate(view: CalendarView, date: string, direction: -1 | 1): 
 
 export function isSameMonth(a: string, b: string): boolean {
   return a.slice(0, 7) === b.slice(0, 7);
+}
+
+/**
+ * The status the calendar shows: the content's own, except that approved
+ * content with a live publication reads as "Agendado" (scheduled, waiting for
+ * a retry, being published) or "Publicado". content_items.status is not
+ * changed by publishing (0019): the publication is the record.
+ */
+export function calendarStatus(status: ContentStatus, publication: PublicationStatus | null): ContentStatus {
+  if (status !== 'approved' && status !== 'scheduled') return status;
+  if (publication === 'published') return 'published';
+  if (publication === 'scheduled' || publication === 'pending' || publication === 'publishing') return 'scheduled';
+  return status;
 }
 
 type Filterable = { format: ContentType; pillar: string | null; status: ContentStatus };

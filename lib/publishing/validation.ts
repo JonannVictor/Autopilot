@@ -6,6 +6,8 @@
 
 import { z } from 'zod';
 import type { PublishingReadiness } from '@/lib/creative/readiness';
+import { MAX_ATTEMPTS } from '@/lib/scheduler/retry';
+import { SCHEDULER_POLICY } from '@/lib/scheduler/types';
 import type { ContentStatus } from '@/types/domain';
 import { publishingErrorMessage, type PublishingErrorCode } from './errors';
 import type {
@@ -15,6 +17,7 @@ import type {
   PublicationView,
   SocialAccount,
   SocialAccountView,
+  TokenState,
 } from './types';
 
 // -----------------------------------------------------------------------------
@@ -89,10 +92,36 @@ export function creativeFileProblem(file: CreativeFile, format: PublicationForma
 // Views
 // -----------------------------------------------------------------------------
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The token of a connected account: needs a new connection (flagged, or
+ * expired), inside the renewal window (the scheduler renews it before it
+ * expires), or valid.
+ */
+export function tokenStateOf(account: Pick<SocialAccount, 'status' | 'expiresAt'>, now = Date.now()): TokenState {
+  if (account.status !== 'connected') return 'reauth_required';
+  if (!account.expiresAt) return 'valid';
+  const left = new Date(account.expiresAt).getTime() - now;
+  if (left <= 0) return 'reauth_required';
+  return left <= SCHEDULER_POLICY.renewalWindowMs ? 'renewal_due' : 'valid';
+}
+
 /** How /settings shows an account (null: never connected). */
 export function socialAccountView(account: SocialAccount | null, now = Date.now()): SocialAccountView {
   if (!account || account.status === 'disconnected') {
-    return { platform: 'instagram', state: 'not_connected', accountName: null, connectedAt: null, lastVerifiedAt: null, expiresAt: null, message: null };
+    return {
+      platform: 'instagram',
+      state: 'not_connected',
+      accountName: null,
+      connectedAt: null,
+      lastVerifiedAt: null,
+      expiresAt: null,
+      tokenState: null,
+      tokenDaysLeft: null,
+      tokenRefreshedAt: null,
+      message: null,
+    };
   }
   const expired = account.expiresAt !== null && new Date(account.expiresAt).getTime() <= now;
   const actionRequired = account.status === 'needs_reauth' || expired;
@@ -103,6 +132,9 @@ export function socialAccountView(account: SocialAccount | null, now = Date.now(
     connectedAt: account.connectedAt,
     lastVerifiedAt: account.lastVerifiedAt,
     expiresAt: account.expiresAt,
+    tokenState: tokenStateOf(account, now),
+    tokenDaysLeft: account.expiresAt ? Math.max(0, Math.floor((new Date(account.expiresAt).getTime() - now) / DAY_MS)) : null,
+    tokenRefreshedAt: account.tokenRefreshedAt,
     message: actionRequired ? (expired ? publishingErrorMessage('token_expired') : (account.lastErrorMessage ?? publishingErrorMessage(account.lastErrorCode))) : null,
   };
 }
@@ -117,12 +149,15 @@ export function isStalePublication(publication: Pick<Publication, 'status' | 'lo
 function stageOf(publication: Publication, stale: boolean): PublicationStage {
   if (publication.status === 'published') return 'done';
   if (publication.status === 'failed' || publication.status === 'cancelled' || stale) return 'failed';
+  if (publication.status === 'scheduled' || publication.status === 'pending') return 'waiting';
   return publication.containerId ? 'publishing' : 'uploading';
 }
 
 export function publicationView(publication: Publication, now = Date.now()): PublicationView {
   const stale = isStalePublication(publication, now);
   const failed = publication.status === 'failed' || stale;
+  // A waiting retry keeps the (transient) reason of the last failure.
+  const showsError = failed || publication.status === 'pending';
   const errorCode = stale ? 'timeout' : publication.lastErrorCode;
   return {
     id: publication.id,
@@ -130,12 +165,15 @@ export function publicationView(publication: Publication, now = Date.now()): Pub
     stage: stageOf(publication, stale),
     format: publication.format,
     accountName: publication.accountName,
+    scheduledFor: publication.scheduledFor,
+    nextRetryAt: publication.status === 'pending' ? publication.nextRetryAt : null,
     startedAt: publication.startedAt,
     completedAt: publication.completedAt,
     permalink: publication.permalink,
     attempts: publication.attempts,
-    errorCode: failed ? errorCode : null,
-    message: failed ? (publication.lastErrorMessage ?? publishingErrorMessage(errorCode)) : null,
+    maxAttempts: publication.scheduledFor ? MAX_ATTEMPTS : null,
+    errorCode: showsError ? errorCode : null,
+    message: showsError && errorCode ? (publication.lastErrorMessage ?? publishingErrorMessage(errorCode)) : null,
   };
 }
 

@@ -1,4 +1,5 @@
-// Browser side of POST /api/publishing/instagram ("Publicar agora") and
+// Browser side of POST /api/publishing/instagram ("Publicar agora"),
+// POST /api/publishing/schedule ("Agendar"), POST /api/publishing/<id>/cancel and
 // GET /api/publishing/<id> (its state while it runs). No React here.
 
 import { readJsonError } from '@/components/app/ndjson';
@@ -30,4 +31,34 @@ export async function readPublication(publicationId: string, signal?: AbortSigna
   if (!body) return { ok: false, message: SESSION_ENDED };
   if (!response.ok || !body.publication) return { ok: false, message: body.message || 'Não foi possível consultar a publicação.' };
   return { ok: true, publication: body.publication };
+}
+
+/** POST /api/publishing/schedule ("Agendar"): a wall-clock time in the organization's zone. */
+export async function schedulePublication(contentId: string, scheduledFor: string): Promise<PublishOutcome> {
+  try {
+    const response = await fetch('/api/publishing/schedule', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ contentId, scheduledFor }),
+    });
+    const body = await readJsonError<{ message?: string; code?: string; publication?: PublicationView }>(response);
+    if (!body) return { ok: false, message: SESSION_ENDED };
+    if (!response.ok || !body.publication) return { ok: false, message: body.message ?? 'Não conseguimos agendar agora.', code: body.code };
+    return { ok: true, publication: body.publication };
+  } catch {
+    return { ok: false, message: 'Sem conexão com o servidor. Tente novamente.' };
+  }
+}
+
+/** POST /api/publishing/<id>/cancel ("Cancelar agendamento"). */
+export async function cancelScheduledPublication(publicationId: string): Promise<PublishOutcome> {
+  try {
+    const response = await fetch(`/api/publishing/${publicationId}/cancel`, { method: 'POST' });
+    const body = await readJsonError<{ message?: string; code?: string; publication?: PublicationView }>(response);
+    if (!body) return { ok: false, message: SESSION_ENDED };
+    if (!response.ok || !body.publication) return { ok: false, message: body.message ?? 'Não conseguimos cancelar agora.', code: body.code };
+    return { ok: true, publication: body.publication };
+  } catch {
+    return { ok: false, message: 'Sem conexão com o servidor. Tente novamente.' };
+  }
 }

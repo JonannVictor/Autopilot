@@ -23,6 +23,7 @@ import type { Organization } from '@/lib/organization/repository';
 import { getSocialAccount, listPublicationsByContent } from '@/lib/publishing/repository';
 import type { PublicationView, SocialAccountView } from '@/lib/publishing/types';
 import { publicationView, socialAccountView } from '@/lib/publishing/validation';
+import { resolveTimeZone } from '@/lib/scheduler/validation';
 import { getActiveStrategy } from '@/lib/strategy/repository';
 import type { ContentStrategy } from '@/lib/strategy/types';
 import type { Database } from '@/types/database';
@@ -59,6 +60,8 @@ export type ContentPageData = {
   socialAccount: SocialAccountView;
   /** The live publication of each content, by content id. */
   publications: Map<string, PublicationView>;
+  /** The organization's IANA time zone (schedules are shown and typed in it). */
+  timeZone: string;
 };
 
 export async function loadContentPage(
@@ -71,7 +74,7 @@ export async function loadContentPage(
     getBrandProfile(client, organizationId),
     listServices(client, organizationId),
     // Same read as loadBrandContext().
-    client.from('organization_settings').select('autonomy_level, posting_frequency').eq('organization_id', organizationId).maybeSingle(),
+    client.from('organization_settings').select('autonomy_level, posting_frequency, timezone').eq('organization_id', organizationId).maybeSingle(),
     getActiveStrategy(client, organizationId),
     listContentForReview(client, organizationId),
     summarizeContentVersions(client, organizationId),
@@ -106,5 +109,6 @@ export async function loadContentPage(
     creatives,
     socialAccount: socialAccountView(account),
     publications,
+    timeZone: resolveTimeZone(settings.data?.timezone),
   };
 }
