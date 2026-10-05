@@ -820,6 +820,196 @@ export type Database = {
           },
         ]
       }
+      publication_metric_snapshots: {
+        Row: {
+          age_seconds: number
+          api_version: string
+          catalog_version: string
+          checkpoint: string
+          collected_at: string
+          complete: boolean
+          created_at: string
+          due_at: string
+          id: string
+          media_id: string
+          media_kind: string
+          metric_values: Json
+          organization_id: string
+          publication_id: string
+          publication_metric_id: string
+          requested_metrics: string[]
+          unsupported_metrics: string[]
+          values_hash: string
+        }
+        Insert: {
+          age_seconds: number
+          api_version: string
+          catalog_version: string
+          checkpoint: string
+          collected_at: string
+          complete: boolean
+          created_at?: string
+          due_at: string
+          id?: string
+          media_id: string
+          media_kind: string
+          metric_values: Json
+          organization_id: string
+          publication_id: string
+          publication_metric_id: string
+          requested_metrics: string[]
+          unsupported_metrics?: string[]
+          values_hash: string
+        }
+        Update: {
+          age_seconds?: number
+          api_version?: string
+          catalog_version?: string
+          checkpoint?: string
+          collected_at?: string
+          complete?: boolean
+          created_at?: string
+          due_at?: string
+          id?: string
+          media_id?: string
+          media_kind?: string
+          metric_values?: Json
+          organization_id?: string
+          publication_id?: string
+          publication_metric_id?: string
+          requested_metrics?: string[]
+          unsupported_metrics?: string[]
+          values_hash?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "publication_metric_snapshots_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publication_metric_snapshots_publication_metric_id_organiz_fkey"
+            columns: ["publication_metric_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "publication_metrics"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
+      publication_metrics: {
+        Row: {
+          attempts_total: number
+          checkpoints: Json
+          completed_at: string | null
+          created_at: string
+          external_account_id: string
+          id: string
+          last_attempt_at: string | null
+          last_error_code: string | null
+          last_platform_code: number | null
+          last_platform_status: number | null
+          last_platform_subcode: number | null
+          lock_token: string | null
+          locked_at: string | null
+          media_id: string
+          media_kind: string
+          next_checkpoint: string | null
+          next_due_at: string | null
+          organization_id: string
+          pause_reason: string | null
+          paused_at: string | null
+          platform: string
+          publication_id: string
+          published_at: string
+          social_account_id: string
+          source: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          attempts_total?: number
+          checkpoints?: Json
+          completed_at?: string | null
+          created_at?: string
+          external_account_id: string
+          id?: string
+          last_attempt_at?: string | null
+          last_error_code?: string | null
+          last_platform_code?: number | null
+          last_platform_status?: number | null
+          last_platform_subcode?: number | null
+          lock_token?: string | null
+          locked_at?: string | null
+          media_id: string
+          media_kind: string
+          next_checkpoint?: string | null
+          next_due_at?: string | null
+          organization_id: string
+          pause_reason?: string | null
+          paused_at?: string | null
+          platform: string
+          publication_id: string
+          published_at: string
+          social_account_id: string
+          source: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          attempts_total?: number
+          checkpoints?: Json
+          completed_at?: string | null
+          created_at?: string
+          external_account_id?: string
+          id?: string
+          last_attempt_at?: string | null
+          last_error_code?: string | null
+          last_platform_code?: number | null
+          last_platform_status?: number | null
+          last_platform_subcode?: number | null
+          lock_token?: string | null
+          locked_at?: string | null
+          media_id?: string
+          media_kind?: string
+          next_checkpoint?: string | null
+          next_due_at?: string | null
+          organization_id?: string
+          pause_reason?: string | null
+          paused_at?: string | null
+          platform?: string
+          publication_id?: string
+          published_at?: string
+          social_account_id?: string
+          source?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "publication_metrics_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "publication_metrics_publication_id_organization_id_fkey"
+            columns: ["publication_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "publications"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "publication_metrics_social_account_id_organization_id_fkey"
+            columns: ["social_account_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "social_accounts"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
       publications: {
         Row: {
           account_name: string | null
@@ -1140,6 +1330,55 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      backfill_publication_metrics: {
+        Args: { p_limit?: number; p_organization_id?: string }
+        Returns: number
+      }
+      claim_due_publication_metrics: {
+        Args: {
+          p_feed_horizon?: string
+          p_limit?: number
+          p_organization_id?: string
+          p_required_permission?: string
+          p_stale_after?: string
+          p_story_horizon?: string
+        }
+        Returns: {
+          attempts_total: number
+          checkpoints: Json
+          completed_at: string | null
+          created_at: string
+          external_account_id: string
+          id: string
+          last_attempt_at: string | null
+          last_error_code: string | null
+          last_platform_code: number | null
+          last_platform_status: number | null
+          last_platform_subcode: number | null
+          lock_token: string | null
+          locked_at: string | null
+          media_id: string
+          media_kind: string
+          next_checkpoint: string | null
+          next_due_at: string | null
+          organization_id: string
+          pause_reason: string | null
+          paused_at: string | null
+          platform: string
+          publication_id: string
+          published_at: string
+          social_account_id: string
+          source: string
+          status: string
+          updated_at: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "publication_metrics"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       claim_due_publications: {
         Args: {
           p_limit?: number
@@ -1214,6 +1453,15 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      record_publication_metric_checkpoint: {
+        Args: {
+          p_id: string
+          p_lock_token: string
+          p_snapshot?: Json
+          p_state: Json
+        }
+        Returns: boolean
       }
       reserve_publication: {
         Args: {

@@ -462,7 +462,9 @@ O usuário decide, o Autopilot publica: na hora ou no horário agendado (agendad
   (`INSTAGRAM_API_VERSION`, válida até 2028-07-29). Não precisa de Página do Facebook.
 - **Permissões:** `instagram_business_basic` e `instagram_business_content_publish` (os nomes antigos
   `business_*` deixaram de valer em 27/01/2025); desde a etapa 4.1 o OAuth também pede
-  `instagram_business_manage_insights` (opcional para publicar, ver [Insights](#insights-do-instagram-fase-7-etapa-41)).
+  `instagram_business_manage_insights` (opcional para publicar, ver [Insights](#insights-do-instagram-fase-7-etapa-41)). `TEST_INSTAGRAM_METRICS=1`
+(`tests/live/instagram-metrics.live.test.ts`) também é **só leitura**: a coleta real de um post de feed (ver
+[Métricas](#métricas-das-publicações-fase-7-etapa-42)).
 - **Contas:** só profissionais (empresa ou criador de conteúdo). Conta pessoal → "Conta não elegível".
 - **Formatos:** post de feed (imagem única JPEG, preset 4:5 do Creative Engine) e story (imagem única,
   `media_type=STORIES`, preset 9:16, sem legenda). Reel (o Creative Engine só faz a capa) e carrossel ficam
@@ -742,6 +744,75 @@ deve ir para a UI; (4) `follows_and_unfollows` não traz total, só o breakdown;
 porque o caso de uso do app já a inclui): não dá para supor que o scope pedido = permissões concedidas, por isso a
 regra lê sempre o que foi gravado.
 
+## Métricas das publicações (Fase 7, etapa 4.2)
+
+Coleta automática do desempenho de cada publicação, no **mesmo agendador** (sem cron novo). Ainda não há tela de
+Desempenho, KPIs, snapshot de seguidores da conta (`account_metric_snapshots` fica para a 4.3) nem Learning Engine.
+
+- **Quando nasce:** quando uma publicação vira `published` com `media_id`, um trigger cria a linha em
+  `publication_metrics` (estado da coleta, separado de `publications`, que continua final e intocada). Se isso
+  falhar, só gera um *warning*: a publicação nunca espera nem quebra por causa da coleta.
+- **Checkpoints (`lib/insights/policy.ts`, fonte única):** feed 6 h, 24 h, 72 h, **D7** (principal), D14,
+  **D30** (cauda longa); story 2 h, 8 h, 16 h, 22 h. Cada um tem uma janela (feed +3 h, +6 h, +12 h, +24 h, +48 h,
+  +72 h; story +1 h, +2 h, +2 h e o 22 h até 23h45 após publicar). Fora da janela o checkpoint vira `missed`: um
+  valor lido depois não é o valor naquela idade, então nunca é coletado atrasado. Nenhuma chamada a story depois
+  de 23h45.
+- **Métricas pedidas:** feed = as 10 `confirmed` do catálogo, numa requisição só (**`reposts` fica fora**: a v25.0
+  recusa no feed); story = todas as não `unavailable` (ainda não confirmadas na prática). Se a Meta recusar uma
+  métrica, o coletor pede uma por vez (no máximo 10 chamadas) e as recusadas ficam `null` em
+  `unsupported_metrics`.
+- **Fase de métricas no tick:** depois de publicar e de renovar tokens, com orçamento próprio: até 10 checkpoints
+  por tick, 2 em paralelo, nenhuma coleta nova depois de 60 s (o resto volta para a fila sem contar tentativa). Uma
+  conta com rate limit ou pausada no tick tem as outras linhas devolvidas. O `invoke_scheduler()` também chama o
+  worker quando há métrica devida, lock vencido ou pausa que pode ser retomada.
+- **Falhas:** `temporary`/`unknown` (inclui o 500 / #2 de mídia inexistente) → até 3 tentativas no checkpoint
+  (+10 min, +30 min; story +5, +15; ±20 %), dentro da janela; esgotou, **só aquele checkpoint** fica `failed` e os
+  próximos são tentados normalmente (custo máximo finito: 3 chamadas por checkpoint). `rate_limited` → adiado
+  30 min (story 10 min), até 4 vezes, sem contar tentativa. `insufficient_audience` → o checkpoint termina sem
+  números e a coleta segue. `metric_unsupported` → nulos (ver acima). `media_unavailable` → **permanente**: a
+  coleta termina `failed`, histórico preservado. `missing_permission` / `token_invalid` / conta desconectada ou
+  trocada → **pausa** todas as coletas da conta, sem chamar a Meta (token inválido também marca a conta como
+  "Ação necessária", como na publicação); a pausa é retomada sozinha quando a conta volta a estar conectada, com a
+  permissão, e foi reconectada ou verificada depois da pausa. Nada do texto da Meta é gravado: só a categoria e os
+  números (`last_platform_status/code/subcode`).
+- **Fim:** todos os checkpoints encerrados → `completed` (algo coletado) ou `expired_uncollected` (nada coletado,
+  ex.: story que passou das 24 h, também se estava pausado). `failed` só por condição permanente.
+- **Backfill:** `backfill_publication_metrics(limite)` cria as linhas que faltam de publicações antigas com
+  `media_id` (sem chamar a Meta); a migration o rodou uma vez (havia 0 publicações). O worker fecha sem chamada o
+  que já passou dos checkpoints (story > 24 h e feed > D30 → `expired_uncollected`) e coleta o resto dentro do
+  orçamento por tick — nunca milhares de chamadas de uma vez.
+- **Conta:** reconectar a **mesma** conta atualiza a linha existente (mesmo `id`, coletas pausadas retomam). Outra
+  conta do Instagram é **recusada** (`account_mismatch`; no banco, `external_account_id` é imutável): não existe
+  troca silenciosa. Um fluxo explícito "Trocar conta" (com confirmação, conta anterior `disconnected`, histórico
+  intacto) fica para quando for necessário.
+
+### publication_metrics + publication_metric_snapshots (0023, 0024)
+- `publication_metrics`: uma linha por publicação — conta e `external_account_id` que publicou, `media_kind`,
+  `published_at`, `source` (`publish`/`backfill`), `status` (`active`, `paused`, `completed`,
+  `expired_uncollected`, `failed`), `pause_reason`, `checkpoints` (jsonb com o resultado de cada um: status,
+  tentativas, adiamentos, erro, quando), `next_checkpoint`/`next_due_at`, contadores, último erro, `locked_at` +
+  `lock_token`. Membros leem; só o backend escreve.
+- `publication_metric_snapshots`: **append-only** (sem `update` nem `delete` para ninguém; trigger recusa update),
+  uma por checkpoint coletado (`unique (publication_metric_id, checkpoint)`), com `api_version`, `catalog_version`,
+  `requested_metrics`, `metric_values` (número ou **`null`**, conferido por check; nunca 0 por padrão),
+  `unsupported_metrics`, `complete`, `age_seconds` e `values_hash` (SHA-256 do JSON canônico).
+- RPCs só do `service_role`: `claim_due_publication_metrics` (`FOR UPDATE SKIP LOCKED`, lock token novo, lock
+  vencido > 5 min assumido, retoma pausas, entrega pausadas além do horizonte para fechar),
+  `record_publication_metric_checkpoint` (estado + snapshot numa transação, só com o lock token; `false` se o
+  lock foi perdido), `backfill_publication_metrics`. 0024: `execute` de `private.is_metric_values` para o
+  `service_role` (o check da coluna). A `content_metrics` legada (0003, nunca usada) sai na 0025.
+
+### Teste live (somente leitura)
+`TEST_INSTAGRAM_METRICS=1 TEST_INSTAGRAM_METRICS_SOURCE_ORG=<id da organização> npx vitest run --config
+vitest.live.config.mts tests/live/instagram-metrics.live.test.ts` (opcional `TEST_INSTAGRAM_METRICS_MEDIA_ID`).
+Lê a conexão da organização (token só em memória, nunca copiado), `GET /me`, `GET /<IG_ID>/media` (último post de
+feed), cria a organização isolada "Org A Metrics Live" com a mesma conta **sem token gravado** e uma publicação
+apontando para o post real, **trava** a linha antes de envelhecê-la para 6 h (o cron de produção nunca pega um
+lock novo), roda o coletor real (`GET /<MEDIA_ID>/insights`, 1 chamada), confere o snapshot e apaga a organização.
+Nada é publicado; a organização de origem não muda. Resultado em 2026-10-05 (post de 2026-09-23, v25.0): as 10
+métricas vieram com número (`reach` 41, `views` 84, `likes` 9, `comments` 1, `saved` 0, `shares` 1, `follows` 4,
+`profile_visits` 5, `profile_activity` 0, `total_interactions` 13), nenhuma recusada.
+
 ## Camada de IA (`lib/ai`)
 
 As features pedem uma **tarefa**, nunca um provider:
@@ -874,6 +945,12 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   OAuth com `instagram_business_manage_insights`, regra "Insights ativos/desativados" e a mensagem de reconexão,
   conexão sem a permissão continua publicando, parsing (`values`, `total_value`, breakdowns, contagens, lista de
   mídia), categorias de erro com os números reais do spike, mensagem sanitizada e token fora da URL, do erro e do JSON.
+  Métricas (`metrics.test.ts`): checkpoints e janelas (sem sobreposição, story até 23h45, horizontes iguais ao SQL),
+  `reposts` fora do feed, plano (espera, coleta, `missed`, story/feed antigos `expired_uncollected`), decisão por
+  categoria (temporário só encerra o checkpoint, permanente encerra a coleta, pausa, rate limit, jitter), `null` ≠ 0,
+  hash canônico, fallback por métrica, coleta ponta a ponta com fakes (falhas em 6 h e 24 h não impedem 72 h–D30;
+  mídia que nunca responde = 18 chamadas no total), pausa sem chamar a Meta, lock perdido, logs sem token/URL/mensagem
+  e o orçamento por tick (tempo, rate limit, paralelismo).
   Agendador (`scheduler.test.ts`): política de retry (atrasos, variação, limite, temporário × permanente), fusos
   (conversão, horário de verão, formato), regras do agendamento, o worker com store em memória (agendado →
   publicado, retry até publicar, 4ª falha final, permanente falha na hora, não pronto falha sem chamar a Meta,
@@ -933,6 +1010,13 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
     por HTTP, "Insights desativados" + "Reconectar Instagram" só para owner/admin, member sem o botão e sem
     disparar conexão nem "Verificar", e "Insights ativos" depois da reconexão.
     Os testes que exigem o app configurado rodam com valores **fictícios** da Meta no ambiente do `next start`.
+  - `tests/integration/metrics.test.ts`: 0023 com o Supabase real e uma Meta **falsa**: publicado → linha de
+    métricas (membros leem, outra organização não, usuário não escreve); 1º tick só planeja; checkpoint devido →
+    1 chamada → snapshot (0 e `null` distintos, versões, hash; append-only até para o backend; texto recusado);
+    checkpoint repetido não duplica; retry temporário; erro permanente; mídia que nunca responde → 3 chamadas e o
+    próximo checkpoint segue; token inválido pausa (conta marcada) e reconexão da mesma conta retoma; outra conta
+    recusada; dois workers → uma coleta; lock vencido assumido e o antigo não grava; story vencido sem chamada;
+    story coletado em 2 h; backfill limitado; o tick do agendador roda a fase de métricas.
   - `tests/integration/scheduler.test.ts`: 0020 com o Supabase real e uma Meta **falsa** (o store real do
     Publishing Engine, o worker restrito à organização de teste): agendado → worker → publicado com histórico;
     falha temporária → retry → publicado; permanente → falhou; dois/três workers no mesmo instante → uma chamada à
@@ -967,8 +1051,8 @@ nem oculta mídia: apague o teste no app (o story some sozinho em 24 h). `TEST_I
 [Insights](#insights-do-instagram-fase-7-etapa-41)).
 
 ## Próximo passo
-Etapa 4.1 (permissão de Insights + spike) em aprovação. Próximo: 4.2 — coleta (`publication_metrics`, snapshots
-nos checkpoints, seguidores diários por `/me?fields=followers_count`, remoção da `content_metrics` legada) e
-confirmar as métricas de story com um story real dentro de 24 h. Depois: vídeo (Reels), carrossel e
+Etapa 4.2 (coleta de métricas) em aprovação; 0025 (remover `content_metrics`) escrita, aplicação pendente.
+Confirmar as métricas de story com um story real dentro de 24 h. Próximo: 4.3 — snapshot diário da conta
+(`account_metric_snapshots`, seguidores por `/me?fields=followers_count`) e KPIs. Depois: vídeo (Reels), carrossel e
 outras redes. Antes de abrir para clientes: App Review (Advanced Access) e Business Verification na Meta, com
 as URLs de *Deauthorize* e *Data deletion*.

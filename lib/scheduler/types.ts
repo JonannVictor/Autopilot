@@ -54,6 +54,12 @@ export type TickSummary = {
   renewed: number;
   renewalFailed: number;
   expired: number;
+  /** Metrics phase (lib/insights): rows claimed, snapshots written, retries, paused, given back untouched. */
+  metricsClaimed: number;
+  metricsCollected: number;
+  metricsRetryScheduled: number;
+  metricsPaused: number;
+  metricsReleased: number;
   durationMs: number;
 };
 

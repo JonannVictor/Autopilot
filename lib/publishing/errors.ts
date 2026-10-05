@@ -9,6 +9,7 @@ export type PublishingErrorCode =
   | 'forbidden'
   | 'not_found'
   | 'account_disconnected'
+  | 'account_mismatch'
   | 'token_expired'
   | 'missing_permission'
   | 'account_not_eligible'
@@ -38,6 +39,8 @@ export const PUBLISHING_ERROR_MESSAGES: Record<PublishingErrorCode, string> = {
   forbidden: 'Somente proprietários e administradores podem conectar contas e publicar.',
   not_found: 'Conteúdo não encontrado nesta organização. Recarregue a página.',
   account_disconnected: 'Conta desconectada. Conecte o Instagram em Configurações.',
+  account_mismatch:
+    'Esta organização já está ligada a outra conta do Instagram. Entre no Instagram com a mesma conta para reconectar; a troca de conta ainda não está disponível.',
   token_expired: 'O acesso ao Instagram expirou ou foi revogado. Reconecte a conta em Configurações.',
   missing_permission: 'Permissão insuficiente: reconecte o Instagram e autorize a publicação de conteúdo.',
   account_not_eligible: 'Conta não elegível: a publicação exige uma conta profissional do Instagram (empresa ou criador de conteúdo).',

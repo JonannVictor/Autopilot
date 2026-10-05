@@ -156,7 +156,13 @@ export async function hasPublishedPublication(client: Client, organizationId: st
 // Accounts and tokens (backend: service-role client)
 // -----------------------------------------------------------------------------
 
-/** Connects (or reconnects) the organization's account: one row per organization and platform. */
+/**
+ * Connects (or reconnects) the organization's account: one row per
+ * organization and platform. Reconnecting the SAME Instagram account updates
+ * the row; another account is refused (account_mismatch, enforced by the
+ * database: external_account_id is immutable, 0023) — there is no silent
+ * switch of account.
+ */
 export async function saveConnectedAccount(
   admin: Client,
   input: { organizationId: string; platform: Platform; profile: AccountProfile; permissions: string[]; expiresAt: Date | null; connectedBy: string },
@@ -186,7 +192,7 @@ export async function saveConnectedAccount(
     )
     .select(ACCOUNT_COLUMNS)
     .single();
-  if (error) throw error;
+  if (error) throw (error as { hint?: string }).hint === 'social_account_identity' ? new PublishingError('account_mismatch') : error;
   return toSocialAccount(data);
 }
 

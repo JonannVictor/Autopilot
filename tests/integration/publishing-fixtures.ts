@@ -100,12 +100,15 @@ export function fixtures(getAdmin: () => Client, strategies: Record<string, stri
     return { item: approved, creative: approvedCreative };
   }
 
+  /** Instagram account of each organization: reconnecting reuses it (another account is refused, 0023). */
+  const externalIds = new Map<string, string>();
+
   async function connect(org: Organization, connectedBy: string, overrides: { expiresAt?: Date | null } = {}): Promise<SocialAccount> {
-    externalCounter++;
+    if (!externalIds.has(org.id)) externalIds.set(org.id, `1784140000${Date.now() % 100000}${++externalCounter}`);
     return saveConnectedAccount(getAdmin(), {
       organizationId: org.id,
       platform: 'instagram',
-      profile: { externalAccountId: `1784140000${Date.now() % 100000}${externalCounter}`, accountName: `teste.${org.name.split(' ')[1].toLowerCase()}`, accountType: 'BUSINESS' },
+      profile: { externalAccountId: externalIds.get(org.id)!, accountName: `teste.${org.name.split(' ')[1].toLowerCase()}`, accountType: 'BUSINESS' },
       permissions: ['instagram_business_basic', 'instagram_business_content_publish'],
       expiresAt: overrides.expiresAt === undefined ? new Date(Date.now() + 50 * 86_400_000) : overrides.expiresAt,
       connectedBy,

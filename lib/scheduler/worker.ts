@@ -9,12 +9,15 @@
 //     the reason, the platform is never called;
 //  3. publish it with runPublication(), exactly as "Publicar agora" does,
 //     adding only the retry policy for scheduled publications (retry.ts);
-//  4. renew the tokens that are about to expire (token-renewal.ts).
+//  4. renew the tokens that are about to expire (token-renewal.ts);
+//  5. collect the metrics that are due (lib/insights/collector.ts), last and
+//     within its own budget: publishing never waits for it.
 // Framework-agnostic: every dependency is injected (tests use fakes).
 
 import { creativeFingerprint } from '@/lib/creative/planner';
 import type { Creative } from '@/lib/creative/types';
 import type { ContentItem } from '@/lib/content/types';
+import { runMetricsPhase, type MetricsDeps } from '@/lib/insights/collector';
 import { errorSummary, PublishingError } from '@/lib/publishing/errors';
 import { abandonPublication, checkPublishable, runPublication, type PublishingDeps, type RunPublicationResult } from '@/lib/publishing/service';
 import type { Publication, SocialAccount } from '@/lib/publishing/types';
@@ -28,6 +31,8 @@ export type SchedulerDeps = Omit<RenewalDeps, 'log'> & {
   loadInputs(publication: Publication): Promise<{ item: ContentItem | null; creatives: Creative[]; account: SocialAccount | null }>;
   log(event: 'tick' | 'renewal', entry: Record<string, string | number | boolean | null>): void;
   random(): number;
+  /** The metrics collection (absent or null: the platform adapter cannot read insights). */
+  metrics?: MetricsDeps | null;
 };
 
 type Outcome = RunPublicationResult['status'] | 'not_ready';
@@ -90,10 +95,26 @@ export async function processClaimed({ publication, claimedFrom }: ClaimedPublic
   }
 }
 
-/** One run: due publications (in parallel), then token renewal. Logs one summary line. */
+/** One run: due publications (in parallel), then token renewal, then metrics. Logs one summary line. */
 export async function runSchedulerTick(deps: SchedulerDeps): Promise<TickSummary> {
   const started = deps.now().getTime();
-  const summary: TickSummary = { claimed: 0, published: 0, failed: 0, retryScheduled: 0, uncertain: 0, notReady: 0, renewed: 0, renewalFailed: 0, expired: 0, durationMs: 0 };
+  const summary: TickSummary = {
+    claimed: 0,
+    published: 0,
+    failed: 0,
+    retryScheduled: 0,
+    uncertain: 0,
+    notReady: 0,
+    renewed: 0,
+    renewalFailed: 0,
+    expired: 0,
+    metricsClaimed: 0,
+    metricsCollected: 0,
+    metricsRetryScheduled: 0,
+    metricsPaused: 0,
+    metricsReleased: 0,
+    durationMs: 0,
+  };
 
   try {
     const claimed = await deps.claimDue();
@@ -117,6 +138,19 @@ export async function runSchedulerTick(deps: SchedulerDeps): Promise<TickSummary
     summary.expired = renewal.expired;
   } catch (error) {
     console.error('[scheduler] token renewal failed', errorSummary(error));
+  }
+
+  if (deps.metrics) {
+    try {
+      const metrics = await runMetricsPhase(deps.metrics);
+      summary.metricsClaimed = metrics.claimed;
+      summary.metricsCollected = metrics.collected;
+      summary.metricsRetryScheduled = metrics.retryScheduled;
+      summary.metricsPaused = metrics.paused;
+      summary.metricsReleased = metrics.released;
+    } catch (error) {
+      console.error('[scheduler] metrics collection failed', errorSummary(error));
+    }
   }
 
   summary.durationMs = deps.now().getTime() - started;
