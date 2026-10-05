@@ -9,8 +9,10 @@ import type { PublishingReadiness } from '@/lib/creative/readiness';
 import { MAX_ATTEMPTS } from '@/lib/scheduler/retry';
 import { SCHEDULER_POLICY } from '@/lib/scheduler/types';
 import type { ContentStatus } from '@/types/domain';
+import { grantsInsights } from './adapters/instagram-insights';
 import { publishingErrorMessage, type PublishingErrorCode } from './errors';
 import type {
+  InsightsState,
   Publication,
   PublicationFormat,
   PublicationStage,
@@ -107,6 +109,30 @@ export function tokenStateOf(account: Pick<SocialAccount, 'status' | 'expiresAt'
   return left <= SCHEDULER_POLICY.renewalWindowMs ? 'renewal_due' : 'valid';
 }
 
+// -----------------------------------------------------------------------------
+// Insights access (Etapa 4.1): one rule for /settings and the future analytics
+// -----------------------------------------------------------------------------
+
+export const INSIGHTS_DISABLED_MESSAGE = 'Reconecte o Instagram para permitir que o Autopilot analise o desempenho das publicações.';
+export const INSIGHTS_ENABLED_MESSAGE = 'O Autopilot pode ler o desempenho das publicações desta conta.';
+
+/**
+ * Connected (working token, not expired) + the insights permission granted →
+ * "enabled"; connected without it → "disabled" (a new connection grants it).
+ * null: not connected, or the connection itself needs action first. The
+ * permissions are what the OAuth answered (social_accounts.permissions).
+ */
+export function insightsStateOf(account: Pick<SocialAccount, 'status' | 'expiresAt' | 'permissions'> | null, now = Date.now()): InsightsState | null {
+  if (!account || account.status !== 'connected') return null;
+  if (account.expiresAt !== null && new Date(account.expiresAt).getTime() <= now) return null;
+  return grantsInsights(account.permissions) ? 'enabled' : 'disabled';
+}
+
+/** Whether insights of this account may be read now. */
+export function canReadInsights(account: Pick<SocialAccount, 'status' | 'expiresAt' | 'permissions'> | null, now = Date.now()): boolean {
+  return insightsStateOf(account, now) === 'enabled';
+}
+
 /** How /settings shows an account (null: never connected). */
 export function socialAccountView(account: SocialAccount | null, now = Date.now()): SocialAccountView {
   if (!account || account.status === 'disconnected') {
@@ -121,10 +147,13 @@ export function socialAccountView(account: SocialAccount | null, now = Date.now(
       tokenDaysLeft: null,
       tokenRefreshedAt: null,
       message: null,
+      insights: null,
+      insightsMessage: null,
     };
   }
   const expired = account.expiresAt !== null && new Date(account.expiresAt).getTime() <= now;
   const actionRequired = account.status === 'needs_reauth' || expired;
+  const insights = insightsStateOf(account, now);
   return {
     platform: account.platform,
     state: actionRequired ? 'action_required' : 'connected',
@@ -136,6 +165,8 @@ export function socialAccountView(account: SocialAccount | null, now = Date.now(
     tokenDaysLeft: account.expiresAt ? Math.max(0, Math.floor((new Date(account.expiresAt).getTime() - now) / DAY_MS)) : null,
     tokenRefreshedAt: account.tokenRefreshedAt,
     message: actionRequired ? (expired ? publishingErrorMessage('token_expired') : (account.lastErrorMessage ?? publishingErrorMessage(account.lastErrorCode))) : null,
+    insights,
+    insightsMessage: insights === 'enabled' ? INSIGHTS_ENABLED_MESSAGE : insights === 'disabled' ? INSIGHTS_DISABLED_MESSAGE : null,
   };
 }
 

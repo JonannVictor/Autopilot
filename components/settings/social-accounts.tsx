@@ -4,8 +4,10 @@
 // the status; owners/admins connect (the OAuth flow of
 // /api/social/instagram/connect), verify and disconnect (Server Actions). No
 // token ever reaches this component: only the account name and dates.
+// "Insights desativados": the same OAuth flow again ("Reconectar Instagram")
+// asks for the insights permission; the callback updates the same account.
 
-import { AtSign, CheckCircle2, Loader2, PlugZap, RefreshCw, TriangleAlert, Unplug } from 'lucide-react';
+import { AtSign, ChartColumn, CheckCircle2, Loader2, PlugZap, RefreshCw, TriangleAlert, Unplug } from 'lucide-react';
 import { useActionState, useState } from 'react';
 import { disconnectInstagramAction, verifyInstagramAction } from '@/app/(app)/settings/social-actions';
 import { FormAlert } from '@/components/auth/form-parts';
@@ -87,6 +89,25 @@ export function SocialAccounts({ account, canManage, configured }: Props) {
           <span className={`pill ${TOKEN_TONE[account.tokenState]}`}>{TOKEN_LABEL[account.tokenState]}</span>
           <span>{tokenHint(account)}</span>
         </p>
+      )}
+
+      {account.insights && (
+        <div className="token-state" id="instagram-insights-state" data-insights={account.insights}>
+          <span className={`pill ${account.insights === 'enabled' ? 'tone-success' : 'tone-warning'}`}>
+            <ChartColumn size={12} aria-hidden /> {account.insights === 'enabled' ? 'Insights ativos' : 'Insights desativados'}
+          </span>
+          <span>{account.insightsMessage}</span>
+          {account.insights === 'disabled' &&
+            (canManage ? (
+              configured && (
+                <a className="btn primary small" href={CONNECT_URL} id="instagram-reconnect-insights">
+                  <RefreshCw size={14} aria-hidden /> Reconectar Instagram
+                </a>
+              )
+            ) : (
+              <span className="hint">Peça a um proprietário ou administrador para reconectar.</span>
+            ))}
+        </div>
       )}
 
       {state === 'action_required' && account.message && (

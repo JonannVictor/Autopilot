@@ -381,7 +381,7 @@ describe('Instagram adapter: OAuth', () => {
       client_id: '1234567890',
       redirect_uri: 'https://app.example/api/social/instagram/callback',
       response_type: 'code',
-      scope: 'instagram_business_basic,instagram_business_content_publish',
+      scope: 'instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights',
       state: 'nonce-1',
     });
   });

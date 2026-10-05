@@ -19,6 +19,7 @@ import { approveContent, getContentItem, reopenContent } from '@/lib/content/rep
 import { approveCreative, chooseCreative, insertGeneratingCreative } from '@/lib/creative/repository';
 import { createOrganization, type Organization } from '@/lib/organization/repository';
 import { decryptToken, encryptToken } from '@/lib/publishing/crypto';
+import { INSIGHTS_PERMISSION } from '@/lib/publishing/adapters/instagram-catalog';
 import {
   completePublication,
   failPublication,
@@ -26,11 +27,15 @@ import {
   getSocialAccount,
   loadToken,
   reservePublication,
+  saveConnectedAccount,
   savePublicationContainer,
   saveToken,
   updateAccount,
 } from '@/lib/publishing/repository';
-import { SecretToken } from '@/lib/publishing/types';
+import { createPublishingDeps } from '@/lib/publishing/server';
+import { connectAccount } from '@/lib/publishing/service';
+import { SecretToken, type PublishingAdapter } from '@/lib/publishing/types';
+import { insightsStateOf, socialAccountView } from '@/lib/publishing/validation';
 import { activateStrategy, createStrategyDraft } from '@/lib/strategy/repository';
 import { activeStrategyInput } from './content-fixtures';
 import {
@@ -309,6 +314,70 @@ describe.skipIf(!configured)('Supabase: social accounts, tokens and publications
       expect(await reserveError(reservePublication(admin, fx.reserveInput(orgA, item, creative, account, a.user.id)))).toBe('content_not_approved');
     });
   });
+
+  describe('insights permission and reconnection (Etapa 4.1)', () => {
+    it('without the permission the state is "disabled" for owners and members; with it, "enabled"', async () => {
+      await fx.connect(orgB, b.user.id);
+      for (const client of [b.client, a.client]) {
+        const account = (await getSocialAccount(client, orgB.id))!;
+        expect(account.permissions).not.toContain(INSIGHTS_PERMISSION);
+        expect(insightsStateOf(account)).toBe('disabled');
+        expect(socialAccountView(account)).toMatchObject({ state: 'connected', insights: 'disabled' });
+      }
+      // Users cannot grant it to themselves: no write grant on social_accounts (owners included).
+      const current = (await getSocialAccount(admin, orgB.id))!;
+      await b.client.from('social_accounts').update({ permissions: [...current.permissions, INSIGHTS_PERMISSION] }).eq('id', current.id);
+      expect((await getSocialAccount(admin, orgB.id))!.permissions).toEqual(current.permissions);
+    });
+
+    it('reconnecting through the callback path updates the same account, keeps its history and replaces the encrypted token', async () => {
+      const before = (await getSocialAccount(admin, orgB.id))!;
+      const owner = { socialAccountId: before.id, organizationId: orgB.id };
+      await saveToken(admin, owner, encryptToken(new SecretToken(PLAINTEXT_TOKEN), owner, TEST_KEYS), { issuedAt: new Date(), expiresAt: null });
+      const oldToken = (await loadToken(admin, owner))!;
+      // History: a failed publication of this account.
+      const { item, creative } = await fx.ready(b.client, orgB, b.user.id);
+      const reserved = (await reservePublication(admin, fx.reserveInput(orgB, item, creative, before, b.user.id)))!;
+      await failPublication(admin, reserved, { code: 'meta_error', message: 'x' });
+
+      // The OAuth answer of a reconnection (fake adapter: Meta is never called).
+      const newToken = 'IGAA-reconnected-token-never-shown';
+      const fake = {
+        platform: 'instagram',
+        exchangeCode: async () => ({
+          token: new SecretToken(newToken),
+          issuedAt: new Date(),
+          expiresAt: new Date(Date.now() + 60 * 86_400_000),
+          profile: { externalAccountId: before.externalAccountId, accountName: before.accountName, accountType: 'BUSINESS' },
+          permissions: ['instagram_business_basic', 'instagram_business_content_publish', INSIGHTS_PERMISSION],
+        }),
+      } as unknown as PublishingAdapter;
+      const reconnected = await connectAccount(
+        { code: 'AQB-reconnect', redirectUri: 'https://app.example/api/social/instagram/callback', organizationId: orgB.id, userId: b.user.id },
+        createPublishingDeps(admin, fake, TEST_KEYS),
+      );
+
+      // Same row, permissions updated, still one account and one token for the organization.
+      expect(reconnected.id).toBe(before.id);
+      const { count: accounts } = await admin.from('social_accounts').select('*', { count: 'exact', head: true }).eq('organization_id', orgB.id);
+      expect(accounts).toBe(1);
+      const { count: tokens } = await admin.from('social_account_tokens').select('*', { count: 'exact', head: true }).eq('organization_id', orgB.id);
+      expect(tokens).toBe(1);
+      const after = (await getSocialAccount(a.client, orgB.id))!;
+      expect(after).toMatchObject({ id: before.id, status: 'connected', externalAccountId: before.externalAccountId });
+      expect(after.permissions).toContain(INSIGHTS_PERMISSION);
+      expect(insightsStateOf(after)).toBe('enabled');
+
+      // The token was replaced, encrypted, and only decrypts for this account.
+      const stored = (await loadToken(admin, owner))!;
+      expect(stored.ciphertext).not.toBe(oldToken.ciphertext);
+      expect(stored.ciphertext).not.toContain(newToken);
+      expect(decryptToken(stored, owner, TEST_KEYS).reveal()).toBe(newToken);
+
+      // The history stays attached to the same account.
+      expect(await getPublication(admin, orgB.id, reserved.id)).toMatchObject({ socialAccountId: before.id, status: 'failed' });
+    });
+  });
 });
 
 // =============================================================================
@@ -510,6 +579,51 @@ describe.skipIf(!(appConfigured && secretKey))('App: publishing over HTTP', () =
       expect(html).toContain('Não conectado');
     });
 
+    it('shows the insights state; only owners/admins get "Reconectar Instagram" (the same OAuth flow)', async () => {
+      // Org B connected without the insights permission.
+      const account = await fx.connect(orgB, b.user.id);
+      const owner = { socialAccountId: account.id, organizationId: orgB.id };
+      await saveToken(admin, owner, encryptToken(new SecretToken(PLAINTEXT_TOKEN), owner, TEST_KEYS), { issuedAt: new Date(), expiresAt: null });
+
+      const ownerHtml = await (await appFetch('/settings', { jar: jarB })).text();
+      const memberHtml = await (await appFetch('/settings', { jar: jarAinB })).text();
+      for (const html of [ownerHtml, memberHtml]) {
+        expect(html).toContain('id="instagram-insights-state"');
+        expect(html).toContain('Insights desativados');
+        expect(html).toContain('Reconecte o Instagram para permitir que o Autopilot analise o desempenho das publicações.');
+        expect(html).not.toContain(PLAINTEXT_TOKEN);
+      }
+      if (appPublishing) {
+        expect(ownerHtml).toMatch(/href="\/api\/social\/instagram\/connect" id="instagram-reconnect-insights"/);
+        expect(ownerHtml).toContain('Reconectar Instagram');
+      }
+      expect(memberHtml).not.toContain('instagram-reconnect-insights');
+      expect(memberHtml).not.toContain('/api/social/instagram/connect');
+      expect(memberHtml).toContain('Peça a um proprietário ou administrador para reconectar.');
+
+      // Members cannot start the reconnection nor replay the owner's "Verificar".
+      expect(redirectPath(await appFetch('/api/social/instagram/connect', { jar: jarAinB }))).toBe('/settings?instagram=forbidden');
+      const fields = await readFormFields('/settings', jarB, 'instagram-verify-form');
+      expect(await (await postForm('/settings', jarAinB, fields, {})).text()).toContain('Somente proprietários e administradores');
+
+      // With the permission (what the callback saves after a reconnection): "Insights ativos", no button, same row.
+      await saveConnectedAccount(admin, {
+        organizationId: orgB.id,
+        platform: 'instagram',
+        profile: { externalAccountId: account.externalAccountId, accountName: account.accountName, accountType: 'BUSINESS' },
+        permissions: ['instagram_business_basic', 'instagram_business_content_publish', INSIGHTS_PERMISSION],
+        expiresAt: new Date(Date.now() + 50 * 86_400_000),
+        connectedBy: b.user.id,
+      });
+      expect((await getSocialAccount(admin, orgB.id))!.id).toBe(account.id);
+      for (const jar of [jarB, jarAinB]) {
+        const html = await (await appFetch('/settings', { jar })).text();
+        expect(html).toContain('Insights ativos');
+        expect(html).not.toContain('Insights desativados');
+        expect(html).not.toContain('instagram-reconnect-insights');
+      }
+    });
+
     it('JSON answers never carry tokens or internal ids of the platform', async () => {
       const account = (await getSocialAccount(admin, orgA.id))!;
       const { item, creative } = await fx.ready(a.client, orgA, a.user.id);
@@ -541,7 +655,7 @@ describe.skipIf(!(appConfigured && secretKey))('App: publishing over HTTP', () =
       const connect = await appFetch('/api/social/instagram/connect', { jar: start });
       const authorize = new URL(connect.headers.get('location')!);
       expect(authorize.origin + authorize.pathname).toBe('https://www.instagram.com/oauth/authorize');
-      expect(authorize.searchParams.get('scope')).toBe('instagram_business_basic,instagram_business_content_publish');
+      expect(authorize.searchParams.get('scope')).toBe('instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights');
       expect(authorize.searchParams.get('redirect_uri')).toMatch(/\/api\/social\/instagram\/callback$/);
       const state = authorize.searchParams.get('state')!;
       const cookie = connect.headers.getSetCookie().find((header) => header.startsWith('autopilot_ig_oauth='))!;

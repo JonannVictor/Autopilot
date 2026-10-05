@@ -13,8 +13,14 @@
 //    professional account id used to publish);
 //  - publish: POST /<IG_ID>/media (image_url; media_type=STORIES for a story;
 //    caption; is_ai_generated) → GET /<container>?fields=status_code until
-//    FINISHED → POST /<IG_ID>/media_publish (creation_id) → GET /<media>?fields=permalink.
-// Permissions: instagram_business_basic + instagram_business_content_publish.
+//    FINISHED → POST /<IG_ID>/media_publish (creation_id) → GET /<media>?fields=permalink;
+//  - insights (read only, Etapa 4.1): GET /<MEDIA_ID>/insights?metric=…,
+//    GET /<IG_ID>/insights?metric=…&period=day&metric_type=total_value,
+//    GET /me?fields=followers_count,follows_count,media_count, and the media
+//    lists GET /<IG_ID>/media|stories.
+// Permissions, version and metric names: ./instagram-catalog (one source).
+// Scope: instagram_business_basic + instagram_business_content_publish +
+// instagram_business_manage_insights (the last one is optional for publishing).
 // Host graph.instagram.com, version INSTAGRAM_API_VERSION (one constant).
 //
 // Tokens go in the Authorization header wherever the documentation shows it;
@@ -34,12 +40,20 @@ import {
   type PublishResult,
   type TokenGrant,
 } from '../types';
+import { ACCOUNT_FIELDS, INSTAGRAM_API_VERSION, INSTAGRAM_SCOPES, PUBLISH_PERMISSION } from './instagram-catalog';
+import {
+  classifyInsightsError,
+  InsightsReadError,
+  parseAccountCounts,
+  parseInsights,
+  parseMediaList,
+  platformHintOf,
+  type AccountCounts,
+  type InsightValue,
+  type MediaSummary,
+} from './instagram-insights';
 
-/** Graph API version of every versioned call (valid until 2028-07-29). */
-export const INSTAGRAM_API_VERSION = 'v25.0';
-
-export const INSTAGRAM_SCOPES = ['instagram_business_basic', 'instagram_business_content_publish'] as const;
-export const PUBLISH_PERMISSION = 'instagram_business_content_publish';
+export { INSTAGRAM_API_VERSION, INSTAGRAM_SCOPES, PUBLISH_PERMISSION };
 
 const AUTHORIZE_URL = 'https://www.instagram.com/oauth/authorize';
 const TOKEN_URL = 'https://api.instagram.com/oauth/access_token';
@@ -110,6 +124,9 @@ export function classifyInstagramError(detail: PlatformErrorDetail): { code: Pub
 }
 
 class InstagramApiError extends PublishingError {
+  /** The platform's message, for the insights reads only (sanitized there; never enumerable, never logged). */
+  #platformMessage: string | null = null;
+
   constructor(
     code: PublishingErrorCode,
     options: { retryable: boolean; detail?: PlatformErrorDetail },
@@ -119,7 +136,19 @@ class InstagramApiError extends PublishingError {
   ) {
     super(code, options);
   }
+
+  withPlatformMessage(message: unknown): this {
+    this.#platformMessage = typeof message === 'string' ? message : null;
+    return this;
+  }
+
+  get platformMessage(): string | null {
+    return this.#platformMessage;
+  }
 }
+
+/** Insights periods of the account (whole UTC days, at most 30 per call). */
+export type AccountInsightsRange = { since: Date; until: Date };
 
 export class InstagramAdapter implements PublishingAdapter {
   readonly platform = 'instagram' as const;
@@ -264,6 +293,67 @@ export class InstagramAdapter implements PublishingAdapter {
   }
 
   // ---------------------------------------------------------------------------
+  // Insights (read only). Failures become an InsightsReadError (a category and
+  // Meta's numbers); nothing here writes anything anywhere.
+  // ---------------------------------------------------------------------------
+
+  /** GET /<MEDIA_ID>/insights for the given metrics (names from the catalog). */
+  async mediaInsights(token: SecretToken, mediaId: string, metrics: readonly string[], options: { breakdown?: string } = {}): Promise<InsightValue[]> {
+    if (!ID.test(mediaId) || metrics.length === 0) throw new InsightsReadError('unknown', {});
+    const url = new URL(`${GRAPH_URL}/${mediaId}/insights`);
+    url.searchParams.set('metric', metrics.join(','));
+    if (options.breakdown) url.searchParams.set('breakdown', options.breakdown);
+    return parseInsights(await this.#insightsCall(url, token));
+  }
+
+  /** GET /<IG_ID>/insights — totals of the account over whole days. */
+  async accountInsights(
+    token: SecretToken,
+    accountId: string,
+    metrics: readonly string[],
+    range: AccountInsightsRange,
+    options: { breakdown?: string } = {},
+  ): Promise<InsightValue[]> {
+    if (!ID.test(accountId) || metrics.length === 0) throw new InsightsReadError('unknown', {});
+    const url = new URL(`${GRAPH_URL}/${accountId}/insights`);
+    url.searchParams.set('metric', metrics.join(','));
+    url.searchParams.set('period', 'day');
+    url.searchParams.set('metric_type', 'total_value');
+    url.searchParams.set('since', String(Math.floor(range.since.getTime() / 1000)));
+    url.searchParams.set('until', String(Math.floor(range.until.getTime() / 1000)));
+    if (options.breakdown) url.searchParams.set('breakdown', options.breakdown);
+    return parseInsights(await this.#insightsCall(url, token));
+  }
+
+  /** GET /me?fields=followers_count,follows_count,media_count. */
+  async accountCounts(token: SecretToken): Promise<AccountCounts> {
+    const url = new URL(`${GRAPH_URL}/me`);
+    url.searchParams.set('fields', ACCOUNT_FIELDS.join(','));
+    return parseAccountCounts(await this.#insightsCall(url, token));
+  }
+
+  /** The account's latest media or live stories (id, type, product type, time). */
+  async recentMedia(token: SecretToken, accountId: string, edge: 'media' | 'stories', limit = 10): Promise<MediaSummary[]> {
+    if (!ID.test(accountId)) throw new InsightsReadError('unknown', {});
+    const url = new URL(`${GRAPH_URL}/${accountId}/${edge}`);
+    url.searchParams.set('fields', 'id,media_type,media_product_type,timestamp');
+    url.searchParams.set('limit', String(Math.min(Math.max(1, limit), 25)));
+    return parseMediaList(await this.#insightsCall(url, token));
+  }
+
+  async #insightsCall(url: URL, token: SecretToken): Promise<unknown> {
+    try {
+      return await this.#call(url.toString(), { method: 'GET' }, token);
+    } catch (error) {
+      if (error instanceof InstagramApiError) {
+        const detail = error.detail ?? {};
+        throw new InsightsReadError(classifyInsightsError(detail), detail, error.platformMessage);
+      }
+      throw error;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
 
   #jsonPost(body: Json): RequestInit {
     return { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
@@ -355,6 +445,7 @@ export class InstagramAdapter implements PublishingAdapter {
       subcode: typeof failure?.error_subcode === 'number' ? failure.error_subcode : undefined,
       type: typeof failure?.type === 'string' ? failure.type.slice(0, 60) : undefined,
       traceId: typeof failure?.fbtrace_id === 'string' ? failure.fbtrace_id.slice(0, 60) : undefined,
+      hint: platformHintOf(failure?.message),
     };
     // The OAuth endpoint answers {error_type, code, error_message} for a bad code.
     if (!failure && isRecord(json) && typeof json.error_type === 'string') {
@@ -362,6 +453,6 @@ export class InstagramAdapter implements PublishingAdapter {
     }
     const classified = classifyInstagramError(detail);
     const ambiguous = !failure || response.status >= 500 || (classified.code === 'meta_error' && classified.retryable && !classified.containerGone);
-    throw new InstagramApiError(classified.code, { retryable: classified.retryable, detail }, ambiguous, classified.containerGone);
+    throw new InstagramApiError(classified.code, { retryable: classified.retryable, detail }, ambiguous, classified.containerGone).withPlatformMessage(failure?.message);
   }
 }

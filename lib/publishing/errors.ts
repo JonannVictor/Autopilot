@@ -73,7 +73,15 @@ export function publishingErrorMessage(code: string | null | undefined): string 
 }
 
 /** What a platform said about a failure, for the server log only (never shown, never stored). */
-export type PlatformErrorDetail = { status?: number; code?: number; subcode?: number; type?: string; traceId?: string };
+export type PlatformErrorDetail = {
+  status?: number;
+  code?: number;
+  subcode?: number;
+  type?: string;
+  traceId?: string;
+  /** A label read from the platform's message when one code means several things (never the text itself). */
+  hint?: 'not_enough_viewers' | 'object_missing' | 'invalid_metric';
+};
 
 export class PublishingError extends Error {
   constructor(

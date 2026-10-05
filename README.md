@@ -461,7 +461,8 @@ O usuário decide, o Autopilot publica: na hora ou no horário agendado (agendad
   (Business Login for Instagram), host `graph.instagram.com`, versão **v25.0** numa constante
   (`INSTAGRAM_API_VERSION`, válida até 2028-07-29). Não precisa de Página do Facebook.
 - **Permissões:** `instagram_business_basic` e `instagram_business_content_publish` (os nomes antigos
-  `business_*` deixaram de valer em 27/01/2025).
+  `business_*` deixaram de valer em 27/01/2025); desde a etapa 4.1 o OAuth também pede
+  `instagram_business_manage_insights` (opcional para publicar, ver [Insights](#insights-do-instagram-fase-7-etapa-41)).
 - **Contas:** só profissionais (empresa ou criador de conteúdo). Conta pessoal → "Conta não elegível".
 - **Formatos:** post de feed (imagem única JPEG, preset 4:5 do Creative Engine) e story (imagem única,
   `media_type=STORIES`, preset 9:16, sem legenda). Reel (o Creative Engine só faz a capa) e carrossel ficam
@@ -523,12 +524,13 @@ qualquer outra coisa → `status_code` até `FINISHED` → última conferência 
 2. Em **Set up Instagram business login → Business login settings**, cadastrar o redirect URI exato:
    `https://autopilot.hineni.agency/api/social/instagram/callback` (e, se for testar outro domínio, o dele).
    `SITE_URL` precisa ser esse mesmo domínio.
-3. Permissões: `instagram_business_basic` e `instagram_business_content_publish`.
+3. Permissões: `instagram_business_basic`, `instagram_business_content_publish` e
+   `instagram_business_manage_insights` (precisam estar no caso de uso do app).
 4. Conta: Instagram **profissional** (empresa ou criador). Página do Facebook não é necessária.
 5. **Desenvolvimento (Standard Access):** só contas com papel no app funcionam — adicionar a conta de teste como
    **Instagram Tester** (papéis do app) e aceitar o convite no Instagram (Configurações → Apps e sites → Convites
-   de testador). **Produção (Advanced Access):** para publicar em contas de clientes, o app precisa de **App
-   Review** das duas permissões e **Business Verification**; nesse momento a Meta também pede as URLs de
+   de testador). **Produção (Advanced Access):** para publicar em contas de clientes e ler os Insights delas, o app
+   precisa de **App Review** das três permissões e **Business Verification**; nesse momento a Meta também pede as URLs de
    *Deauthorize callback* e *Data deletion request* (ainda não implementadas: ficam para a etapa do App Review).
 6. `SOCIAL_TOKEN_ENCRYPTION_KEY`: 32 bytes aleatórios em base64 (ver `.env.example`).
 
@@ -651,6 +653,94 @@ automático só para falhas temporárias; o token do Instagram é renovado antes
   por coluna desde 0004; a RLS continua limitando a owner/admin).
 - 0022: `execute` de `private.publication_rule_code` para `service_role` (o claim usa para registrar por que uma
   publicação não estava pronta).
+
+## Insights do Instagram (Fase 7, etapa 4.1)
+
+Preparação para ler o desempenho das publicações: **permissão + detecção + reconexão + spike real**. Ainda não há
+coleta, snapshots, `publication_metrics`, analytics da conta, Learning Engine nem tela de Desempenho (etapa 4.2+).
+Nada desta etapa publica ou grava métricas.
+
+- **Permissão nova:** `instagram_business_manage_insights`, pedida no **mesmo** OAuth junto com
+  `instagram_business_basic` e `instagram_business_content_publish`. Ela é opcional para publicar: uma conexão
+  sem ela continua publicando, só fica com "Insights desativados".
+- **Fonte única (`lib/publishing/adapters/instagram-catalog.ts`):** versão da API (`INSTAGRAM_API_VERSION`),
+  permissões e scope, tipos de mídia (`feed`, `story`; Reels e itens de álbum ficam fora) e o catálogo
+  **versionado** de métricas (`INSIGHTS_CATALOG.version`), com o status que a chamada real deu a cada uma
+  (`confirmed` / `unavailable` / `unverified`) e a `apiVersion` em que foi conferido. Nenhum outro arquivo
+  escreve nome de métrica ou de permissão do Instagram.
+- **Leitura (`adapters/instagram.ts` + `adapters/instagram-insights.ts`):** `mediaInsights`, `accountInsights`
+  (dias inteiros, `period=day`, `metric_type=total_value`), `accountCounts` (`/me?fields=followers_count,
+  follows_count,media_count`) e `recentMedia`; respostas parseadas (`values` e `total_value` com breakdowns) e
+  falhas em categorias com mensagem nossa: `missing_permission`, `token_invalid`, `insufficient_audience`,
+  `media_unavailable`, `metric_unsupported`, `rate_limited`, `temporary`, `unknown`. Token só no header
+  `Authorization`; o erro guarda os números da Meta e, fora do JSON/log, uma mensagem **sanitizada** (sem URL e
+  sem nada com cara de token).
+- **Regra (`validation.ts`):** `insightsStateOf(conta)` — conectada (token válido, não vencida) **e** com
+  `instagram_business_manage_insights` em `social_accounts.permissions` → `enabled`; conectada sem ela →
+  `disabled`; não conectada ou com "Ação necessária" → `null` (a conexão vem antes). `canReadInsights()` é o
+  que a coleta vai usar. As permissões são as que o OAuth devolveu; elas só mudam numa nova conexão.
+- **Reconexão:** Configurações → Redes sociais mostra "Insights ativos" ou "Insights desativados" + "Reconecte o
+  Instagram para permitir que o Autopilot analise o desempenho das publicações." + **Reconectar Instagram** (só
+  owner/admin; membros veem o status e "Peça a um proprietário ou administrador para reconectar."). O botão é o
+  **mesmo** `GET /api/social/instagram/connect` (mesmo state assinado, mesmo callback). No callback a conta é
+  atualizada no lugar (`upsert` por organização + plataforma): mesmo `id`, histórico de publicações mantido,
+  permissões e validade atualizadas, token novo **cifrado** sobrescrevendo o anterior. Nada de segunda conta.
+- **Clientes já conectados:** quem conectou antes desta etapa e não tem a permissão gravada aparece com "Insights
+  desativados" até reconectar; publicar e agendar não mudam. (A conta da Hineni já tinha a permissão gravada:
+  a Meta a devolveu no OAuth de 2026-10-03 mesmo sem o scope pedir, ver discrepâncias.)
+
+### App Review / Access
+- `instagram_business_manage_insights` exige **App Review** para uso com contas de terceiros.
+- **Standard Access** (o atual): funciona só com contas que têm papel no app (a conta de teste da Hineni,
+  Instagram Tester). Foi assim que o spike rodou.
+- **Advanced Access:** necessário para clientes; depende de App Review das três permissões + Business Verification
+  (e das URLs de *Deauthorize* / *Data deletion*). Pode correr em paralelo; não bloqueia a 4.1.
+- Fora do escopo: Facebook Login, webhook de Story Insights, permissões de comentários e de mensagens.
+
+### Spike real (2026-10-05, v25.0, @hineni.digital, Standard Access)
+Teste live **somente leitura** (`tests/live/instagram-insights.live.test.ts`): usa a conta já conectada à
+organização, decifra o token em memória, não grava nada no banco (nem "última verificação"), não renova token,
+não publica. Uma métrica por requisição (uma métrica inválida derruba a requisição inteira).
+
+```bash
+TEST_INSTAGRAM_INSIGHTS=1 TEST_INSTAGRAM_INSIGHTS_ORG=<id da organização> \
+  npx vitest run --config vitest.live.config.mts tests/live/instagram-insights.live.test.ts
+# opcionais: TEST_INSTAGRAM_INSIGHTS_MEDIA=<media id>, TEST_INSTAGRAM_INSIGHTS_GONE_MEDIA=<ids apagados/expirados>,
+#            TEST_INSTAGRAM_INSIGHTS_REPORT=<arquivo.json>
+```
+Sem `TEST_INSTAGRAM_INSIGHTS=1` o teste é ignorado (nenhuma chamada real). O relatório tem nomes, números,
+códigos da Meta e mensagem sanitizada — nunca token, header `Authorization` ou URL. O teste falha se uma métrica
+marcada `confirmed` no catálogo parar de responder (drift após mudança de versão).
+
+| Alvo | Confirmadas | Não confirmadas |
+|------|-------------|-----------------|
+| Mídia de feed (imagem, 12 dias) | `reach`, `views`, `likes`, `comments`, `saved`, `shares`, `total_interactions`, `follows`, `profile_visits`, `profile_activity` (+ breakdown `action_type` aceito); as 10 juntas numa requisição | `reposts` (400, #100: "does not support the metrics: reposts") |
+| Story | — | todas (`reach`, `views`, `shares`, `reposts`, `follows`, `profile_visits`, `profile_activity`, `link_clicks`, `replies`, `navigation`): não havia story ativo (duram 24 h) e nada é publicado nesta etapa |
+| Conta (`/<IG_ID>/insights`, 7 dias) | `reach`, `views`, `accounts_engaged`, `total_interactions`, `likes`, `comments`, `saves`, `shares`, `replies`, `reposts`, `profile_links_taps`, `follows_and_unfollows` (só por breakdown `follow_type`: FOLLOWER / NON_FOLLOWER, sem total) | — |
+| Seguidores (`/me?fields=…`) | `followers_count` (161), `follows_count`, `media_count` → **fonte oficial do snapshot diário** | — |
+
+Erros reproduzidos (sem nada destrutivo):
+
+| Caso | HTTP | Meta | Categoria | Mensagem ao usuário |
+|------|------|------|-----------|---------------------|
+| Story expirado / mídia que não existe mais | 400 | #100, subcode 33, `IGApiException` ("Unsupported get request. Object … does not exist, cannot be loaded due to missing permissions…") | `media_unavailable` | "A publicação não está mais disponível no Instagram…" |
+| ID que nunca existiu | 500 | #2, `OAuthException` ("An unexpected error has occurred") | `temporary` | "O Instagram não respondeu agora…" |
+| Métrica que o tipo de mídia não tem (`impressions`, `replies`, `navigation` no feed) | 400 | #100, sem subcode | `metric_unsupported` | "O Instagram não oferece esta métrica…" |
+| Permissão ausente (sondado com mensagens, que o app não pede) | 403 | #10, `IGApiException` ("Application does not have permission for this action") | `missing_permission` | "…Reconecte o Instagram e permita a análise de desempenho." |
+| Story com audiência insuficiente | — | não reproduzido (sem story ativo); a doc diz #10 "Not enough viewers…" | `insufficient_audience` (pela mensagem) | "Ainda não há visualizações suficientes…" |
+
+**Limitações atuais:** métricas de story ainda não confirmadas na prática; insights de story só existem por 24 h e,
+abaixo de 5 visualizações, a Meta responde erro; dados podem atrasar até 48 h; álbuns não têm insights por item;
+a permissão só é relida numa nova conexão (a API com Instagram Login não tem endpoint de permissões).
+
+**Discrepâncias documentação × real:** (1) `reposts` é listado para FEED na doc, mas a v25.0 recusa em imagem de
+feed; (2) mídia apagada/expirada responde #100/33 (confirmado — era o ponto de baixa confiança), mas um ID que
+nunca existiu responde **500 / #2** "erro inesperado", indistinguível de instabilidade: a coleta precisa limitar
+retries por mídia; (3) a mesma mensagem do #100/33 diz "missing permissions", então só a categoria (não o texto)
+deve ir para a UI; (4) `follows_and_unfollows` não traz total, só o breakdown; (5) o OAuth devolveu
+`instagram_business_manage_insights` em `permissions` quando o scope pedia só as duas de publicação (provavelmente
+porque o caso de uso do app já a inclui): não dá para supor que o scope pedido = permissões concedidas, por isso a
+regra lê sempre o que foi gravado.
 
 ## Camada de IA (`lib/ai`)
 
@@ -780,6 +870,10 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   "incerta", erros da Meta mapeados sem vazar a resposta, token fora da URL) e o serviço com store em memória
   (registro, falha + conta para reconectar, conteúdo mudou, tentativa incerta, logs sem token nem URL assinada,
   conectar e verificar com renovação só após 24 h).
+  Insights (`insights.test.ts`): catálogo como fonte única (versão, permissões, métricas e status do spike), scope do
+  OAuth com `instagram_business_manage_insights`, regra "Insights ativos/desativados" e a mensagem de reconexão,
+  conexão sem a permissão continua publicando, parsing (`values`, `total_value`, breakdowns, contagens, lista de
+  mídia), categorias de erro com os números reais do spike, mensagem sanitizada e token fora da URL, do erro e do JSON.
   Agendador (`scheduler.test.ts`): política de retry (atrasos, variação, limite, temporário × permanente), fusos
   (conversão, horário de verão, formato), regras do agendamento, o worker com store em memória (agendado →
   publicado, retry até publicar, 4ª falha final, permanente falha na hora, não pronto falha sem chamar a Meta,
@@ -834,6 +928,10 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
     member, outra organização, o que falta, em andamento/já publicado, publicação em segundo plano registrando a
     falha **sem chamar a Meta** e retry, `/settings` (member só vê, sem token no HTML, member não desconecta, owner
     desconecta), JSON sem segredos e o state do OAuth (forjado, de outro site, de outro usuário, cancelado, uso único).
+    Insights (4.1): conta sem a permissão → "desativados" para owner e member (e ninguém se dá a permissão pelo
+    client), reconexão pelo caminho do callback → mesma conta, uma linha, histórico mantido, token novo cifrado;
+    por HTTP, "Insights desativados" + "Reconectar Instagram" só para owner/admin, member sem o botão e sem
+    disparar conexão nem "Verificar", e "Insights ativos" depois da reconexão.
     Os testes que exigem o app configurado rodam com valores **fictícios** da Meta no ambiente do `next start`.
   - `tests/integration/scheduler.test.ts`: 0020 com o Supabase real e uma Meta **falsa** (o store real do
     Publishing Engine, o worker restrito à organização de teste): agendado → worker → publicado com histórico;
@@ -864,9 +962,13 @@ Testes **live** (publicam de verdade; nunca rodam sozinhos): `TEST_INSTAGRAM_PUB
 (`tests/live/instagram-publish.live.test.ts`, um post) e `TEST_INSTAGRAM_SCHEDULER=1`
 (`tests/live/instagram-scheduler.live.test.ts`, um **story** agendado publicado pelo worker; com
 `TEST_INSTAGRAM_SCHEDULER_VIA_CRON=1` espera o cron de produção publicar). A API com Instagram Login não apaga
-nem oculta mídia: apague o teste no app (o story some sozinho em 24 h).
+nem oculta mídia: apague o teste no app (o story some sozinho em 24 h). `TEST_INSTAGRAM_INSIGHTS=1`
+(`tests/live/instagram-insights.live.test.ts`) é **só leitura**: o spike de Insights com a conta já conectada (ver
+[Insights](#insights-do-instagram-fase-7-etapa-41)).
 
 ## Próximo passo
-Agendador (etapa 3) em validação com publicação real agendada. Depois: vídeo (Reels), carrossel, métricas e
+Etapa 4.1 (permissão de Insights + spike) em aprovação. Próximo: 4.2 — coleta (`publication_metrics`, snapshots
+nos checkpoints, seguidores diários por `/me?fields=followers_count`, remoção da `content_metrics` legada) e
+confirmar as métricas de story com um story real dentro de 24 h. Depois: vídeo (Reels), carrossel e
 outras redes. Antes de abrir para clientes: App Review (Advanced Access) e Business Verification na Meta, com
 as URLs de *Deauthorize* e *Data deletion*.

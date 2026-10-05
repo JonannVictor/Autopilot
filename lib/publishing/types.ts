@@ -92,6 +92,9 @@ export type ConnectionState = 'not_connected' | 'connected' | 'action_required';
  */
 export type TokenState = 'valid' | 'renewal_due' | 'reauth_required';
 
+/** A connected account may (enabled) or may not yet (disabled: reconnect) have its insights read. */
+export type InsightsState = 'enabled' | 'disabled';
+
 export type SocialAccountView = {
   platform: Platform;
   state: ConnectionState;
@@ -107,6 +110,10 @@ export type SocialAccountView = {
   tokenRefreshedAt: string | null;
   /** Why an action is required (our own message, never a provider payload). */
   message: string | null;
+  /** Insights permission of a connected account (null: not connected or action required). */
+  insights: InsightsState | null;
+  /** What the insights state means for the user (our own text). */
+  insightsMessage: string | null;
 };
 
 /** Progress of a publication, derived from what is saved (waiting: scheduled or waiting for a retry). */
