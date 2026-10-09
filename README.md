@@ -786,7 +786,7 @@ Desempenho, KPIs, snapshot de seguidores da conta (`account_metric_snapshots` fi
   troca silenciosa. Um fluxo explícito "Trocar conta" (com confirmação, conta anterior `disconnected`, histórico
   intacto) fica para quando for necessário.
 
-### publication_metrics + publication_metric_snapshots (0023, 0024)
+### publication_metrics + publication_metric_snapshots (0023–0025)
 - `publication_metrics`: uma linha por publicação — conta e `external_account_id` que publicou, `media_kind`,
   `published_at`, `source` (`publish`/`backfill`), `status` (`active`, `paused`, `completed`,
   `expired_uncollected`, `failed`), `pause_reason`, `checkpoints` (jsonb com o resultado de cada um: status,
@@ -800,7 +800,8 @@ Desempenho, KPIs, snapshot de seguidores da conta (`account_metric_snapshots` fi
   vencido > 5 min assumido, retoma pausas, entrega pausadas além do horizonte para fechar),
   `record_publication_metric_checkpoint` (estado + snapshot numa transação, só com o lock token; `false` se o
   lock foi perdido), `backfill_publication_metrics`. 0024: `execute` de `private.is_metric_values` para o
-  `service_role` (o check da coluna). A `content_metrics` legada (0003, nunca usada) sai na 0025.
+  `service_role` (o check da coluna). 0025: remove a tabela legada da 0003 (nunca usada), com checagem de
+  dependências antes do drop.
 
 ### Teste live (somente leitura)
 `TEST_INSTAGRAM_METRICS=1 TEST_INSTAGRAM_METRICS_SOURCE_ORG=<id da organização> npx vitest run --config
@@ -1051,8 +1052,8 @@ nem oculta mídia: apague o teste no app (o story some sozinho em 24 h). `TEST_I
 [Insights](#insights-do-instagram-fase-7-etapa-41)).
 
 ## Próximo passo
-Etapa 4.2 (coleta de métricas) em aprovação; 0025 (remover `content_metrics`) escrita, aplicação pendente.
-Confirmar as métricas de story com um story real dentro de 24 h. Próximo: 4.3 — snapshot diário da conta
+Etapa 4.2 (coleta de métricas) aprovada. Pendência conhecida: confirmar as métricas de story com um story real
+dentro de 24 h (catálogo ainda `unverified`). Próximo: 4.3 — snapshot diário da conta
 (`account_metric_snapshots`, seguidores por `/me?fields=followers_count`) e KPIs. Depois: vídeo (Reels), carrossel e
 outras redes. Antes de abrir para clientes: App Review (Advanced Access) e Business Verification na Meta, com
 as URLs de *Deauthorize* e *Data deletion*.

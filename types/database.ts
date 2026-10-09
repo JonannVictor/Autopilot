@@ -485,63 +485,6 @@ export type Database = {
           },
         ]
       }
-      content_metrics: {
-        Row: {
-          captured_at: string
-          comments: number
-          content_id: string
-          created_at: string
-          id: string
-          impressions: number
-          likes: number
-          organization_id: string
-          reach: number
-          saves: number
-          shares: number
-        }
-        Insert: {
-          captured_at?: string
-          comments?: number
-          content_id: string
-          created_at?: string
-          id?: string
-          impressions?: number
-          likes?: number
-          organization_id: string
-          reach?: number
-          saves?: number
-          shares?: number
-        }
-        Update: {
-          captured_at?: string
-          comments?: number
-          content_id?: string
-          created_at?: string
-          id?: string
-          impressions?: number
-          likes?: number
-          organization_id?: string
-          reach?: number
-          saves?: number
-          shares?: number
-        }
-        Relationships: [
-          {
-            foreignKeyName: "content_metrics_content_id_organization_id_fkey"
-            columns: ["content_id", "organization_id"]
-            isOneToOne: false
-            referencedRelation: "content_items"
-            referencedColumns: ["id", "organization_id"]
-          },
-          {
-            foreignKeyName: "content_metrics_organization_id_fkey"
-            columns: ["organization_id"]
-            isOneToOne: false
-            referencedRelation: "organizations"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       content_strategies: {
         Row: {
           created_at: string
