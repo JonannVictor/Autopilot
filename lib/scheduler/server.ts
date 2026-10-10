@@ -10,8 +10,9 @@
 import 'server-only';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { accountReaderOf } from '@/lib/insights/account-collector';
 import { insightsReaderOf } from '@/lib/insights/collector';
-import { createMetricsDeps } from '@/lib/insights/server';
+import { createAccountMetricsDeps, createMetricsDeps } from '@/lib/insights/server';
 import { getPublishingDeps } from '@/lib/publishing/server';
 import type { PublishingDeps } from '@/lib/publishing/service';
 import type { Database } from '@/types/database';
@@ -56,6 +57,7 @@ export function getSchedulerDeps(admin: Client, { organizationId = null }: { org
  */
 export function createSchedulerDeps(admin: Client, publishing: PublishingDeps, { organizationId = null }: { organizationId?: string | null } = {}): SchedulerDeps {
   const reader = insightsReaderOf(publishing.adapter);
+  const accountReader = accountReaderOf(publishing.adapter);
   return {
     publishing,
     claimDue: () => claimDuePublications(admin, { organizationId }),
@@ -67,5 +69,6 @@ export function createSchedulerDeps(admin: Client, publishing: PublishingDeps, {
     now: () => new Date(),
     random: Math.random,
     metrics: reader ? createMetricsDeps(admin, reader, publishing.keys, { organizationId }) : null,
+    accountMetrics: accountReader ? createAccountMetricsDeps(admin, accountReader, publishing.keys, { organizationId }) : null,
   };
 }

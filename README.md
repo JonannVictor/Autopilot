@@ -462,7 +462,9 @@ O usuário decide, o Autopilot publica: na hora ou no horário agendado (agendad
   (`INSTAGRAM_API_VERSION`, válida até 2028-07-29). Não precisa de Página do Facebook.
 - **Permissões:** `instagram_business_basic` e `instagram_business_content_publish` (os nomes antigos
   `business_*` deixaram de valer em 27/01/2025); desde a etapa 4.1 o OAuth também pede
-  `instagram_business_manage_insights` (opcional para publicar, ver [Insights](#insights-do-instagram-fase-7-etapa-41)). `TEST_INSTAGRAM_METRICS=1`
+  `instagram_business_manage_insights` (opcional para publicar, ver [Insights](#insights-do-instagram-fase-7-etapa-41)). `TEST_INSTAGRAM_ACCOUNT_METRICS=1`
+(`tests/live/instagram-account-metrics.live.test.ts`) também é **só leitura** (ver
+[Métricas da conta](#métricas-da-conta-fase-7-etapa-43)). `TEST_INSTAGRAM_METRICS=1`
 (`tests/live/instagram-metrics.live.test.ts`) também é **só leitura**: a coleta real de um post de feed (ver
 [Métricas](#métricas-das-publicações-fase-7-etapa-42)).
 - **Contas:** só profissionais (empresa ou criador de conteúdo). Conta pessoal → "Conta não elegível".
@@ -747,7 +749,7 @@ regra lê sempre o que foi gravado.
 ## Métricas das publicações (Fase 7, etapa 4.2)
 
 Coleta automática do desempenho de cada publicação, no **mesmo agendador** (sem cron novo). Ainda não há tela de
-Desempenho, KPIs, snapshot de seguidores da conta (`account_metric_snapshots` fica para a 4.3) nem Learning Engine.
+Desempenho, KPIs nem Learning Engine. As métricas diárias da conta são a [etapa 4.3](#métricas-da-conta-fase-7-etapa-43).
 
 - **Quando nasce:** quando uma publicação vira `published` com `media_id`, um trigger cria a linha em
   `publication_metrics` (estado da coleta, separado de `publications`, que continua final e intocada). Se isso
@@ -767,7 +769,8 @@ Desempenho, KPIs, snapshot de seguidores da conta (`account_metric_snapshots` fi
   worker quando há métrica devida, lock vencido ou pausa que pode ser retomada.
 - **Falhas:** `temporary`/`unknown` (inclui o 500 / #2 de mídia inexistente) → até 3 tentativas no checkpoint
   (+10 min, +30 min; story +5, +15; ±20 %), dentro da janela; esgotou, **só aquele checkpoint** fica `failed` e os
-  próximos são tentados normalmente (custo máximo finito: 3 chamadas por checkpoint). `rate_limited` → adiado
+  próximos são tentados normalmente (custo máximo finito: 3 chamadas por checkpoint). `rate_limited` (Meta 4, 17, 32, 613 e
+  **80002** — rate limit de uso comercial do Instagram, incluído na 4.3; antes caía em `unknown`) → adiado
   30 min (story 10 min), até 4 vezes, sem contar tentativa. `insufficient_audience` → o checkpoint termina sem
   números e a coleta segue. `metric_unsupported` → nulos (ver acima). `media_unavailable` → **permanente**: a
   coleta termina `failed`, histórico preservado. `missing_permission` / `token_invalid` / conta desconectada ou
@@ -813,6 +816,88 @@ lock novo), roda o coletor real (`GET /<MEDIA_ID>/insights`, 1 chamada), confere
 Nada é publicado; a organização de origem não muda. Resultado em 2026-10-05 (post de 2026-09-23, v25.0): as 10
 métricas vieram com número (`reach` 41, `views` 84, `likes` 9, `comments` 1, `saved` 0, `shares` 1, `follows` 4,
 `profile_visits` 5, `profile_activity` 0, `total_interactions` 13), nenhuma recusada.
+
+## Métricas da conta (Fase 7, etapa 4.3)
+
+Snapshot **diário** da conta do Instagram, no **mesmo agendador** (última fase do tick, orçamento próprio, sem cron
+novo). Sem tela de Desempenho ainda: só a linha de status em Configurações → Redes sociais ("Métricas da conta:
+ativas · última coleta …" ou "Métricas da conta: pausadas — reconecte").
+
+- **Quando:** uma vez por dia, a partir das **06:00 no fuso da organização** (`organization_settings.timezone`,
+  nunca o do servidor), convertido para UTC a cada dia (horário de verão incluso: o dia pode ter 23 ou 25 h; nunca
+  soma 24 h fixas). Uma conexão nova entra na fila pelas próximas 06:00 locais (trigger); a migration semeou as
+  contas existentes do mesmo jeito.
+- **Política D-3 (só dado assentado, fill-once):** na execução do dia local **T**:
+  1. **Contagens → linha de T-1:** `GET /me?fields=followers_count,follows_count,media_count`. É o valor
+     **observado no momento da coleta** (`counts_collected_at`, a manhã seguinte), **não** uma fotografia exata de
+     23:59 do `metric_date`. Gravado só pela execução do próprio dia T e uma vez só. Seguidores não têm histórico na
+     API: um dia sem coleta fica `null` para sempre.
+  2. **Insights → linhas de T-7 a T-3 ainda não assentadas** (normalmente só T-3): uma requisição com as 11 métricas
+     `total_value` confirmadas (`reach`, `views`, `accounts_engaged`, `total_interactions`, `likes`, `comments`,
+     `saves`, `shares`, `replies`, `reposts`, `profile_links_taps`) e outra com `follows_and_unfollows` +
+     `breakdown=follow_type`. A Meta avisa atraso de até 48 h; T-3 lido às 06:00 de T terminou há 54 h. Cada dia é
+     lido **uma vez**, marcado `settled` e nunca sobrescrito. Um dia não lido até T-7 (pausa, falhas) fica `null`.
+
+  Custo: cerca de 3 chamadas por conta por dia (11 na primeira execução ou ao voltar de uma pausa).
+- **Janela do dia:** `[00:00 do dia, 00:00 do dia seguinte)` no fuso, enviada como `since`/`until` exatos e gravada
+  em `insights_since`/`insights_until`. **Sondagem real (2026-10-09, @hineni.digital):** o mesmo dia pedido com a
+  janela em BRT, UTC e PT deu valores **diferentes** em 2 de 4 dias (07/10: `reach` BRT 0, UTC 0, PT 1; 05/10:
+  BRT 1, PT 2). A Meta respeita o `since`/`until` informado e não arredonda para um "dia Meta"; o `metric_date` é o
+  dia civil da organização. (A série temporal sem `metric_type`, que não usamos, fecha os dias às 07:00 UTC =
+  meia-noite PT.) Os dados da conta são pequenos (alcance 0–2/dia): a sondagem deve ser repetida com mais volume.
+- **`follows_and_unfollows`:** não tem total; só números por `follow_type` (`FOLLOWER` / `NON_FOLLOWER`). O breakdown
+  bruto fica **sempre** em `breakdowns` (`{"follows_and_unfollows": {"follow_type": {"FOLLOWER": 0, …}}}`; `{}`
+  dentro dele = lido sem chaves, diferente de "não lido"). As colunas `follows`/`unfollows` só são preenchidas quando
+  `ACCOUNT_FOLLOWS_BREAKDOWN.semantics` (catálogo) for `confirmed`. **Hoje: `unverified` → `follows` e `unfollows`
+  ficam `null`.** No live todos os dias vieram `FOLLOWER 0 / NON_FOLLOWER 0` e os seguidores continuaram em 161
+  desde o spike de 05/10 (Δ 0 = soma 0): coerente, mas não prova o significado das chaves. Nunca inventamos um total.
+- **Não somar entre dias:** `reach` e `accounts_engaged` diários contam contas **únicas**; a soma de vários dias não é
+  o alcance do período (na sondagem, uma janela de 2 dias deu 1, não 2).
+- **Nulos:** métrica sem número é `null` (nunca 0) e o motivo vai em `unavailable_metrics`: `not_returned`,
+  `metric_unsupported` (a Meta recusou; o coletor pede uma por vez) ou `insufficient_audience`.
+- **Falhas (`lib/insights/account-policy.ts`, fonte única):** `temporary`/`unknown` → até 3 tentativas no dia
+  (+15 min, +60 min, ±20 %); esgotou, **só a execução do dia** termina (os dias pendentes voltam amanhã dentro da
+  janela; as contagens de T-1 ficam `null`). O que já foi lido antes da falha é gravado (nunca relido).
+  `rate_limited` (inclui **80002**) → espera o `estimated_time_to_regain_access` do header
+  `X-Business-Use-Case-Usage` (entre 5 min e 6 h; 60 min se não vier), sem contar tentativa, até 4 vezes. O
+  adapter lê **só o número** do header (minutos → ms em `retryAfterMs`); o header bruto nunca é guardado nem logado,
+  e a publicação ignora esse campo. Todas as métricas recusadas → falha da execução (o dia não é assentado com
+  nulos). `token_invalid` → pausa e conta marcada "Ação necessária"; `missing_permission`, conta desconectada ou
+  vencida → pausa sem chamar a Meta. A pausa é retomada quando a conta é reconectada/verificada com a permissão.
+- **Orçamento por tick:** até 5 contas, 2 em paralelo, nada novo depois de 30 s.
+
+### account_metric_collections + account_metric_snapshots (0026)
+- `account_metric_collections`: uma linha por conta social (`unique (social_account_id)`, FK composta com a
+  organização): `status` (`active`/`paused`), `pause_reason`, `next_due_at`, `run_date` + `run_attempts` +
+  `run_deferrals` (execução em curso), `last_run_date`, `last_collected_at`, último erro (categoria e números da
+  Meta), `locked_at` + `lock_token`. Membros leem; só o backend escreve.
+- `account_metric_snapshots`: uma linha por conta e dia (`unique (social_account_id, metric_date)`), com `timezone`
+  (fuso usado no 1º registro), `collected_at`, contagens + `counts_collected_at`, as 11 métricas + `follows` /
+  `unfollows`, `insights_since`/`insights_until`, `breakdowns`, `unavailable_metrics`, `api_version`,
+  `catalog_version`, `extra` (`follows_semantics` usada), `values_hash` (SHA-256 do JSON canônico dos números e
+  breakdowns), `settled` / `settled_at`. **Fill-once** (trigger): identidade, dia, fuso e `collected_at` imutáveis;
+  contagens escritas uma vez; insights escritos uma vez e só assentando a linha; depois de `settled` nada muda. Sem
+  `delete` para ninguém (somem só por cascade da organização/conta). Trigger confere que `external_account_id` é o
+  da conexão. RLS: membros só leem.
+- RPCs só do `service_role`: `claim_due_account_metrics` (`SKIP LOCKED`, lock token novo, lock > 5 min assumido,
+  retoma pausas após reconexão) e `record_account_metric_run` (estado + linhas numa transação, só com o lock token;
+  partes já preenchidas são puladas). `invoke_scheduler()` também chama o worker quando uma conta está devida ou
+  uma pausa pode ser retomada. `private.is_unavailable_metrics` / `is_metric_breakdowns` (checks) com `execute`
+  para o `service_role`.
+- **Retenção:** indefinida enquanto a organização/conta existir.
+- **Limitações:** contagens só têm o valor do momento (sem histórico nem backfill); insights com 3 dias de atraso;
+  dias perdidos além de T-7 ficam `null`; se o fuso da organização mudar, linhas já criadas mantêm o fuso delas e
+  no máximo um dia sai deslocado; `follows`/`unfollows` `null` até a semântica ser confirmada.
+
+### Teste live (somente leitura)
+`TEST_INSTAGRAM_ACCOUNT_METRICS=1 TEST_INSTAGRAM_ACCOUNT_METRICS_ORG=<id da organização> npx vitest run --config
+vitest.live.config.mts tests/live/instagram-account-metrics.live.test.ts`. Lê a conexão (token só em memória),
+`GET /me`, uma requisição combinada de **um dia**, `follows_and_unfollows` com breakdown, a sondagem BRT/UTC/PT,
+D-1/D-2/D-3, a coerência informativa (seguidores × FOLLOWER − NON_FOLLOWER desde o spike) e roda o coletor real
+sobre um store **em memória**. Nada é gravado no banco, nada é publicado, nenhum token é renovado; o teste confere
+que conta, coleta e snapshots da organização não mudaram. Resultado em 2026-10-09 (v25.0): 161 seguidores, 269
+seguindo, 6 mídias; as 11 métricas com número em uma requisição; breakdown `FOLLOWER 0 / NON_FOLLOWER 0`; coletor:
+11 chamadas, linhas de 02/10 a 06/10 (insights) e 08/10 (contagens); sem drift contra o catálogo.
 
 ## Camada de IA (`lib/ai`)
 
@@ -952,6 +1037,13 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
   hash canônico, fallback por métrica, coleta ponta a ponta com fakes (falhas em 6 h e 24 h não impedem 72 h–D30;
   mídia que nunca responde = 18 chamadas no total), pausa sem chamar a Meta, lock perdido, logs sem token/URL/mensagem
   e o orçamento por tick (tempo, rate limit, paralelismo).
+  Métricas da conta (`account-metrics.test.ts`): `metric_date` e janela em São Paulo, Nova York e Sydney (dias de
+  23/25 h, janelas encadeadas sem buraco), plano das 06:00 (antes, depois, já rodou), D-3 (T-7…T-3, nunca T-2/T-1,
+  nunca dia assentado), decisões (retry, fim da execução, rate limit com/sem header e limites, 80002 em Insights e
+  não na publicação, pausa), leitura só do número do header, janela exata na URL, `null` ≠ 0, breakdown bruto
+  (`{}` ≠ não lido, chave ausente → `null`, derivados só se confirmado), métrica recusada pedida sozinha, audiência
+  insuficiente, hash, execução ponta a ponta com fakes (dedupe, falha parcial mantém contagens, pausa, token
+  ilegível, lock perdido, fuso da organização) e o orçamento por tick.
   Agendador (`scheduler.test.ts`): política de retry (atrasos, variação, limite, temporário × permanente), fusos
   (conversão, horário de verão, formato), regras do agendamento, o worker com store em memória (agendado →
   publicado, retry até publicar, 4ª falha final, permanente falha na hora, não pronto falha sem chamar a Meta,
@@ -1018,6 +1110,14 @@ npx supabase gen types typescript --project-id ghrimesgmtpsrzdwcpwo --schema pub
     próximo checkpoint segue; token inválido pausa (conta marcada) e reconexão da mesma conta retoma; outra conta
     recusada; dois workers → uma coleta; lock vencido assumido e o antigo não grava; story vencido sem chamada;
     story coletado em 2 h; backfill limitado; o tick do agendador roda a fase de métricas.
+  - `tests/integration/account-metrics.test.ts`: 0026 com o Supabase real e uma Meta **falsa**: conexão → coleta
+    às próximas 06:00 locais (membros leem, outra organização não, usuário não escreve); 1ª execução → contagens de
+    T-1 + insights assentados de T-7…T-3 (0 e `null` distintos, breakdown, fuso, versões, hash); mesmo dia de novo →
+    nada; fill-once no banco (sem 2ª escrita, nada depois de `settled`, sem delete, sem escrita de usuário, outra
+    conta/organização recusada, texto no breakdown recusado, RPC não sobrescreve); retry temporário mantendo as
+    contagens; rate limit 80002; token inválido pausa e reconexão retoma; sem permissão pausa sem chamada; dois
+    workers → uma coleta; organizações isoladas; o tick roda a fase; `/settings` mostra "ativas · última coleta" /
+    "pausadas — reconecte".
   - `tests/integration/scheduler.test.ts`: 0020 com o Supabase real e uma Meta **falsa** (o store real do
     Publishing Engine, o worker restrito à organização de teste): agendado → worker → publicado com histórico;
     falha temporária → retry → publicado; permanente → falhou; dois/três workers no mesmo instante → uma chamada à
@@ -1052,8 +1152,9 @@ nem oculta mídia: apague o teste no app (o story some sozinho em 24 h). `TEST_I
 [Insights](#insights-do-instagram-fase-7-etapa-41)).
 
 ## Próximo passo
-Etapa 4.2 (coleta de métricas) aprovada. Pendência conhecida: confirmar as métricas de story com um story real
-dentro de 24 h (catálogo ainda `unverified`). Próximo: 4.3 — snapshot diário da conta
-(`account_metric_snapshots`, seguidores por `/me?fields=followers_count`) e KPIs. Depois: vídeo (Reels), carrossel e
+Etapa 4.3 (métricas diárias da conta) implementada, aguardando aprovação. Pendências conhecidas: confirmar as
+métricas de story com um story real dentro de 24 h (catálogo ainda `unverified`) e o significado de
+`FOLLOWER`/`NON_FOLLOWER` em `follows_and_unfollows` (precisa de um dia com follows reais). Próximo: KPIs e tela de
+Desempenho. Depois: vídeo (Reels), carrossel e
 outras redes. Antes de abrir para clientes: App Review (Advanced Access) e Business Verification na Meta, com
 as URLs de *Deauthorize* e *Data deletion*.

@@ -13,12 +13,15 @@ import { disconnectInstagramAction, verifyInstagramAction } from '@/app/(app)/se
 import { FormAlert } from '@/components/auth/form-parts';
 import { formatDateTime } from '@/components/strategy/strategy-view';
 import { initialFormState, type FormState } from '@/lib/auth/form-state';
+import type { AccountMetricsStatusView } from '@/lib/insights/account-types';
 import type { SocialAccountView, TokenState } from '@/lib/publishing/types';
 
 const CONNECT_URL = '/api/social/instagram/connect';
 
 type Props = {
   account: SocialAccountView;
+  /** The daily account metrics collection (null: none yet). */
+  accountMetrics?: AccountMetricsStatusView | null;
   /** Owner/admin. */
   canManage: boolean;
   /** The Meta app and the encryption key are configured in this environment. */
@@ -39,7 +42,13 @@ function tokenHint(account: SocialAccountView): string {
   return `${left}Renovado automaticamente quando faltarem 10 dias.`;
 }
 
-export function SocialAccounts({ account, canManage, configured }: Props) {
+/** "Métricas da conta: ativas · última coleta …" / "pausadas — reconecte". */
+function accountMetricsLine(view: AccountMetricsStatusView): string {
+  if (view.state === 'paused') return 'Métricas da conta: pausadas — reconecte';
+  return `Métricas da conta: ativas · ${view.lastCollectedAt ? `última coleta ${formatDateTime(view.lastCollectedAt)}` : 'primeira coleta às 06:00'}`;
+}
+
+export function SocialAccounts({ account, accountMetrics = null, canManage, configured }: Props) {
   const [verifyState, verify, verifying] = useActionState<FormState, FormData>(verifyInstagramAction, initialFormState);
   const [disconnectState, disconnect, disconnecting] = useActionState<FormState, FormData>(disconnectInstagramAction, initialFormState);
   const [confirming, setConfirming] = useState(false);
@@ -108,6 +117,12 @@ export function SocialAccounts({ account, canManage, configured }: Props) {
               <span className="hint">Peça a um proprietário ou administrador para reconectar.</span>
             ))}
         </div>
+      )}
+
+      {accountMetrics && state !== 'not_connected' && (
+        <p className="hint" id="instagram-account-metrics-state" data-account-metrics={accountMetrics.state}>
+          {accountMetricsLine(accountMetrics)}
+        </p>
       )}
 
       {state === 'action_required' && account.message && (

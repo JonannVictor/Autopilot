@@ -84,6 +84,12 @@ export type PlatformErrorDetail = {
   traceId?: string;
   /** A label read from the platform's message when one code means several things (never the text itself). */
   hint?: 'not_enough_viewers' | 'object_missing' | 'invalid_metric';
+  /**
+   * How long until the platform accepts calls again, in ms (Meta's
+   * estimated_time_to_regain_access of X-Business-Use-Case-Usage). Only the
+   * number is kept, never the header. Publishing ignores it.
+   */
+  retryAfterMs?: number;
 };
 
 export class PublishingError extends Error {

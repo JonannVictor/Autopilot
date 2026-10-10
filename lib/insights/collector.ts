@@ -91,15 +91,14 @@ export function valuesOf(requested: readonly string[], answer: InsightValue[]): 
  * Reads the metrics in one call. When the platform refuses the request
  * because of a metric, asks each metric alone: the refused ones are null and
  * listed; any other failure stops. Every metric refused → metric_unsupported.
+ * `read` is one platform call for the given metrics (media or account).
  */
-export async function readMetrics(
-  reader: InsightsReader,
-  token: SecretToken,
-  mediaId: string,
+export async function readWithFallback(
+  read: (metrics: readonly string[]) => Promise<InsightValue[]>,
   metrics: readonly string[],
 ): Promise<{ values: MetricValues; unsupported: string[]; calls: number }> {
   try {
-    return { values: valuesOf(metrics, await reader.mediaInsights(token, mediaId, metrics)), unsupported: [], calls: 1 };
+    return { values: valuesOf(metrics, await read(metrics)), unsupported: [], calls: 1 };
   } catch (error) {
     if (!(error instanceof InsightsReadError) || error.category !== 'metric_unsupported' || metrics.length < 2) throw error;
   }
@@ -110,7 +109,7 @@ export async function readMetrics(
   for (const metric of metrics) {
     calls++;
     try {
-      values[metric] = valuesOf([metric], await reader.mediaInsights(token, mediaId, [metric]))[metric];
+      values[metric] = valuesOf([metric], await read([metric]))[metric];
     } catch (error) {
       if (!(error instanceof InsightsReadError) || error.category !== 'metric_unsupported') throw error;
       values[metric] = null;
@@ -120,6 +119,16 @@ export async function readMetrics(
   }
   if (refusal && unsupported.length === metrics.length) throw refusal;
   return { values, unsupported, calls };
+}
+
+/** The metrics of one media (readWithFallback over GET /<MEDIA_ID>/insights). */
+export async function readMetrics(
+  reader: InsightsReader,
+  token: SecretToken,
+  mediaId: string,
+  metrics: readonly string[],
+): Promise<{ values: MetricValues; unsupported: string[]; calls: number }> {
+  return readWithFallback((asked) => reader.mediaInsights(token, mediaId, asked), metrics);
 }
 
 export function buildSnapshot(

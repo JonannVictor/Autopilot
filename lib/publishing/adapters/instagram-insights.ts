@@ -140,11 +140,42 @@ export function classifyInsightsError(detail: PlatformErrorDetail): InsightsErro
   if (code === 190 || code === 102 || code === 463 || code === 467) return 'token_invalid';
   if (code === 10 && hint === 'not_enough_viewers') return 'insufficient_audience';
   if (code === 10 || (code !== undefined && code >= 200 && code < 300)) return 'missing_permission';
-  if (code === 4 || code === 17 || code === 32 || code === 613 || subcode === 2207042) return 'rate_limited';
+  // 80002: the Instagram business use case rate limit (X-Business-Use-Case-Usage).
+  if (code === 4 || code === 17 || code === 32 || code === 613 || code === 80002 || subcode === 2207042) return 'rate_limited';
   if (code === 100 && (subcode === 33 || hint === 'object_missing')) return 'media_unavailable';
   if (code === 100) return 'metric_unsupported';
   if (code === 1 || code === 2 || code === -1 || code === -2 || (status !== undefined && status >= 500)) return 'temporary';
   return 'unknown';
+}
+
+/** The header Meta sends with the usage of the Instagram business use case rate limit. */
+export const BUSINESS_USAGE_HEADER = 'x-business-use-case-usage';
+
+/**
+ * The wait Meta announces before calls are accepted again, in ms: the largest
+ * estimated_time_to_regain_access (minutes) of X-Business-Use-Case-Usage
+ * ({"<id>": [{"type": "instagram", "estimated_time_to_regain_access": 12, …}]}).
+ * undefined when the header is missing, malformed or announces no wait. Only
+ * this number leaves the function: the header is never kept or logged.
+ */
+export function regainAccessMsOf(header: string | null | undefined): number | undefined {
+  if (!header || header.length > 10_000) return undefined;
+  let json: unknown;
+  try {
+    json = JSON.parse(header);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(json)) return undefined;
+  let minutes = 0;
+  for (const usages of Object.values(json)) {
+    if (!Array.isArray(usages)) continue;
+    for (const usage of usages) {
+      const value = isRecord(usage) ? finiteNumber(usage.estimated_time_to_regain_access) : null;
+      if (value !== null && value > minutes) minutes = value;
+    }
+  }
+  return minutes > 0 ? Math.round(Math.min(minutes, 24 * 60) * 60_000) : undefined;
 }
 
 /**

@@ -9,6 +9,8 @@ import { TimeZoneForm } from '@/components/settings/timezone-form';
 import { PageHeader } from '@/components/ui/page-header';
 import { FORMAT_ICONS } from '@/components/ui/visuals';
 import { getSoleOwnedOrganizations } from '@/lib/account/deletion';
+import { accountMetricsStatusView, getAccountMetricsCollection } from '@/lib/insights/account-repository';
+import type { AccountMetricsStatusView } from '@/lib/insights/account-types';
 import { requireCurrentOrganization } from '@/lib/organization/current';
 import { canEditBrand, canManageSettings, canManageSocialAccounts, ROLE_LABELS } from '@/lib/organization/roles';
 import { isPublishingErrorCode, publishingErrorMessage } from '@/lib/publishing/errors';
@@ -54,6 +56,15 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   else console.error('[settings] sole-owned organizations load failed', soleOwnedResult.reason);
   if (socialResult.status === 'fulfilled') socialAccount = socialAccountView(socialResult.value);
   else console.error('[settings] social accounts load failed', socialResult.reason);
+  // The daily account metrics (Etapa 4.3): one status line, no dashboard.
+  let accountMetrics: AccountMetricsStatusView | null = null;
+  if (socialResult.status === 'fulfilled' && socialResult.value) {
+    try {
+      accountMetrics = accountMetricsStatusView(await getAccountMetricsCollection(supabase, organization.id, socialResult.value.id));
+    } catch (error) {
+      console.error('[settings] account metrics load failed', error);
+    }
+  }
 
   return (
     <main className="main">
@@ -146,7 +157,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               </div>
             )}
             {socialAccount ? (
-              <SocialAccounts account={socialAccount} canManage={canManageSocialAccounts(role)} configured={isInstagramConfigured()} />
+              <SocialAccounts
+                account={socialAccount}
+                accountMetrics={accountMetrics}
+                canManage={canManageSocialAccounts(role)}
+                configured={isInstagramConfigured()}
+              />
             ) : (
               <div className="alert error" role="alert">
                 Não foi possível carregar as contas conectadas agora. Recarregue a página em instantes.

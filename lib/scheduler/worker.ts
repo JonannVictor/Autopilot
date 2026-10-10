@@ -10,13 +10,16 @@
 //  3. publish it with runPublication(), exactly as "Publicar agora" does,
 //     adding only the retry policy for scheduled publications (retry.ts);
 //  4. renew the tokens that are about to expire (token-renewal.ts);
-//  5. collect the metrics that are due (lib/insights/collector.ts), last and
-//     within its own budget: publishing never waits for it.
+//  5. collect the metrics that are due (lib/insights/collector.ts), within
+//     its own budget: publishing never waits for it;
+//  6. collect the daily account metrics that are due
+//     (lib/insights/account-collector.ts), last and within its own budget.
 // Framework-agnostic: every dependency is injected (tests use fakes).
 
 import { creativeFingerprint } from '@/lib/creative/planner';
 import type { Creative } from '@/lib/creative/types';
 import type { ContentItem } from '@/lib/content/types';
+import { runAccountMetricsPhase, type AccountMetricsDeps } from '@/lib/insights/account-collector';
 import { runMetricsPhase, type MetricsDeps } from '@/lib/insights/collector';
 import { errorSummary, PublishingError } from '@/lib/publishing/errors';
 import { abandonPublication, checkPublishable, runPublication, type PublishingDeps, type RunPublicationResult } from '@/lib/publishing/service';
@@ -33,6 +36,8 @@ export type SchedulerDeps = Omit<RenewalDeps, 'log'> & {
   random(): number;
   /** The metrics collection (absent or null: the platform adapter cannot read insights). */
   metrics?: MetricsDeps | null;
+  /** The daily account metrics (absent or null: the platform adapter cannot read account insights). */
+  accountMetrics?: AccountMetricsDeps | null;
 };
 
 type Outcome = RunPublicationResult['status'] | 'not_ready';
@@ -95,7 +100,7 @@ export async function processClaimed({ publication, claimedFrom }: ClaimedPublic
   }
 }
 
-/** One run: due publications (in parallel), then token renewal, then metrics. Logs one summary line. */
+/** One run: due publications (in parallel), then token renewal, then publication metrics, then account metrics. Logs one summary line. */
 export async function runSchedulerTick(deps: SchedulerDeps): Promise<TickSummary> {
   const started = deps.now().getTime();
   const summary: TickSummary = {
@@ -113,6 +118,11 @@ export async function runSchedulerTick(deps: SchedulerDeps): Promise<TickSummary
     metricsRetryScheduled: 0,
     metricsPaused: 0,
     metricsReleased: 0,
+    accountMetricsClaimed: 0,
+    accountMetricsCollected: 0,
+    accountMetricsRetryScheduled: 0,
+    accountMetricsPaused: 0,
+    accountMetricsReleased: 0,
     durationMs: 0,
   };
 
@@ -150,6 +160,19 @@ export async function runSchedulerTick(deps: SchedulerDeps): Promise<TickSummary
       summary.metricsReleased = metrics.released;
     } catch (error) {
       console.error('[scheduler] metrics collection failed', errorSummary(error));
+    }
+  }
+
+  if (deps.accountMetrics) {
+    try {
+      const account = await runAccountMetricsPhase(deps.accountMetrics);
+      summary.accountMetricsClaimed = account.claimed;
+      summary.accountMetricsCollected = account.collected;
+      summary.accountMetricsRetryScheduled = account.retryScheduled;
+      summary.accountMetricsPaused = account.paused;
+      summary.accountMetricsReleased = account.released;
+    } catch (error) {
+      console.error('[scheduler] account metrics collection failed', errorSummary(error));
     }
   }
 

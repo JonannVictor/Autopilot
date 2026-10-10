@@ -14,6 +14,237 @@ export type Database = {
   }
   public: {
     Tables: {
+      account_metric_collections: {
+        Row: {
+          created_at: string
+          external_account_id: string
+          id: string
+          last_attempt_at: string | null
+          last_collected_at: string | null
+          last_error_code: string | null
+          last_platform_code: number | null
+          last_platform_status: number | null
+          last_platform_subcode: number | null
+          last_run_date: string | null
+          lock_token: string | null
+          locked_at: string | null
+          next_due_at: string | null
+          organization_id: string
+          pause_reason: string | null
+          paused_at: string | null
+          platform: string
+          run_attempts: number
+          run_date: string | null
+          run_deferrals: number
+          social_account_id: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          external_account_id: string
+          id?: string
+          last_attempt_at?: string | null
+          last_collected_at?: string | null
+          last_error_code?: string | null
+          last_platform_code?: number | null
+          last_platform_status?: number | null
+          last_platform_subcode?: number | null
+          last_run_date?: string | null
+          lock_token?: string | null
+          locked_at?: string | null
+          next_due_at?: string | null
+          organization_id: string
+          pause_reason?: string | null
+          paused_at?: string | null
+          platform: string
+          run_attempts?: number
+          run_date?: string | null
+          run_deferrals?: number
+          social_account_id: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          external_account_id?: string
+          id?: string
+          last_attempt_at?: string | null
+          last_collected_at?: string | null
+          last_error_code?: string | null
+          last_platform_code?: number | null
+          last_platform_status?: number | null
+          last_platform_subcode?: number | null
+          last_run_date?: string | null
+          lock_token?: string | null
+          locked_at?: string | null
+          next_due_at?: string | null
+          organization_id?: string
+          pause_reason?: string | null
+          paused_at?: string | null
+          platform?: string
+          run_attempts?: number
+          run_date?: string | null
+          run_deferrals?: number
+          social_account_id?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "account_metric_collections_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "account_metric_collections_social_account_id_organization__fkey"
+            columns: ["social_account_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "social_accounts"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
+      account_metric_snapshots: {
+        Row: {
+          accounts_engaged: number | null
+          api_version: string
+          breakdowns: Json
+          catalog_version: string
+          collected_at: string
+          comments: number | null
+          counts_collected_at: string | null
+          created_at: string
+          external_account_id: string
+          extra: Json
+          followers_count: number | null
+          follows: number | null
+          follows_count: number | null
+          id: string
+          insights_collected_at: string | null
+          insights_since: string | null
+          insights_until: string | null
+          likes: number | null
+          media_count: number | null
+          metric_date: string
+          organization_id: string
+          platform: string
+          profile_links_taps: number | null
+          reach: number | null
+          replies: number | null
+          reposts: number | null
+          saves: number | null
+          settled: boolean
+          settled_at: string | null
+          shares: number | null
+          social_account_id: string
+          timezone: string
+          total_interactions: number | null
+          unavailable_metrics: Json
+          unfollows: number | null
+          updated_at: string
+          values_hash: string
+          views: number | null
+        }
+        Insert: {
+          accounts_engaged?: number | null
+          api_version: string
+          breakdowns?: Json
+          catalog_version: string
+          collected_at: string
+          comments?: number | null
+          counts_collected_at?: string | null
+          created_at?: string
+          external_account_id: string
+          extra?: Json
+          followers_count?: number | null
+          follows?: number | null
+          follows_count?: number | null
+          id?: string
+          insights_collected_at?: string | null
+          insights_since?: string | null
+          insights_until?: string | null
+          likes?: number | null
+          media_count?: number | null
+          metric_date: string
+          organization_id: string
+          platform: string
+          profile_links_taps?: number | null
+          reach?: number | null
+          replies?: number | null
+          reposts?: number | null
+          saves?: number | null
+          settled?: boolean
+          settled_at?: string | null
+          shares?: number | null
+          social_account_id: string
+          timezone: string
+          total_interactions?: number | null
+          unavailable_metrics?: Json
+          unfollows?: number | null
+          updated_at?: string
+          values_hash: string
+          views?: number | null
+        }
+        Update: {
+          accounts_engaged?: number | null
+          api_version?: string
+          breakdowns?: Json
+          catalog_version?: string
+          collected_at?: string
+          comments?: number | null
+          counts_collected_at?: string | null
+          created_at?: string
+          external_account_id?: string
+          extra?: Json
+          followers_count?: number | null
+          follows?: number | null
+          follows_count?: number | null
+          id?: string
+          insights_collected_at?: string | null
+          insights_since?: string | null
+          insights_until?: string | null
+          likes?: number | null
+          media_count?: number | null
+          metric_date?: string
+          organization_id?: string
+          platform?: string
+          profile_links_taps?: number | null
+          reach?: number | null
+          replies?: number | null
+          reposts?: number | null
+          saves?: number | null
+          settled?: boolean
+          settled_at?: string | null
+          shares?: number | null
+          social_account_id?: string
+          timezone?: string
+          total_interactions?: number | null
+          unavailable_metrics?: Json
+          unfollows?: number | null
+          updated_at?: string
+          values_hash?: string
+          views?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "account_metric_snapshots_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "account_metric_snapshots_social_account_id_organization_id_fkey"
+            columns: ["social_account_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "social_accounts"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
       ai_generations: {
         Row: {
           created_at: string
@@ -1277,6 +1508,45 @@ export type Database = {
         Args: { p_limit?: number; p_organization_id?: string }
         Returns: number
       }
+      claim_due_account_metrics: {
+        Args: {
+          p_limit?: number
+          p_organization_id?: string
+          p_required_permission?: string
+          p_stale_after?: string
+        }
+        Returns: {
+          created_at: string
+          external_account_id: string
+          id: string
+          last_attempt_at: string | null
+          last_collected_at: string | null
+          last_error_code: string | null
+          last_platform_code: number | null
+          last_platform_status: number | null
+          last_platform_subcode: number | null
+          last_run_date: string | null
+          lock_token: string | null
+          locked_at: string | null
+          next_due_at: string | null
+          organization_id: string
+          pause_reason: string | null
+          paused_at: string | null
+          platform: string
+          run_attempts: number
+          run_date: string | null
+          run_deferrals: number
+          social_account_id: string
+          status: string
+          updated_at: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "account_metric_collections"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       claim_due_publication_metrics: {
         Args: {
           p_feed_horizon?: string
@@ -1396,6 +1666,15 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      record_account_metric_run: {
+        Args: {
+          p_id: string
+          p_lock_token: string
+          p_snapshots?: Json
+          p_state: Json
+        }
+        Returns: boolean
       }
       record_publication_metric_checkpoint: {
         Args: {

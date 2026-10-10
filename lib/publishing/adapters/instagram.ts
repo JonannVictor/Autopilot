@@ -48,6 +48,8 @@ import {
   parseInsights,
   parseMediaList,
   platformHintOf,
+  regainAccessMsOf,
+  BUSINESS_USAGE_HEADER,
   type AccountCounts,
   type InsightValue,
   type MediaSummary,
@@ -147,7 +149,12 @@ class InstagramApiError extends PublishingError {
   }
 }
 
-/** Insights periods of the account (whole UTC days, at most 30 per call). */
+/**
+ * Period of an account insights call: [since, until) as instants (sent as Unix
+ * seconds). The account collection asks for one local day of the organization
+ * (lib/insights/account-policy.ts); how Meta maps these instants to its own
+ * days is checked by tests/live/instagram-account-metrics.live.test.ts.
+ */
 export type AccountInsightsRange = { since: Date; until: Date };
 
 export class InstagramAdapter implements PublishingAdapter {
@@ -447,6 +454,9 @@ export class InstagramAdapter implements PublishingAdapter {
       traceId: typeof failure?.fbtrace_id === 'string' ? failure.fbtrace_id.slice(0, 60) : undefined,
       hint: platformHintOf(failure?.message),
     };
+    // Only the number of the rate-limit header is kept (the header itself is never stored or logged).
+    const retryAfterMs = regainAccessMsOf(response.headers.get(BUSINESS_USAGE_HEADER));
+    if (retryAfterMs !== undefined) detail.retryAfterMs = retryAfterMs;
     // The OAuth endpoint answers {error_type, code, error_message} for a bad code.
     if (!failure && isRecord(json) && typeof json.error_type === 'string') {
       throw new InstagramApiError('oauth_failed', { retryable: false, detail: { ...detail, type: json.error_type.slice(0, 60) } }, false);

@@ -139,3 +139,25 @@ export function accountMetrics(): [AccountMetric, MetricSpec][] {
 }
 
 export const ACCOUNT_FIELDS = Object.keys(INSIGHTS_CATALOG.accountFields) as AccountField[];
+
+/** Account metrics read as one number each (one combined request): every confirmed one without a breakdown. */
+export function accountTotalMetrics(): AccountMetric[] {
+  return accountMetrics()
+    .filter(([, spec]) => spec.status === 'confirmed' && !spec.breakdown)
+    .map(([name]) => name);
+}
+
+/**
+ * follows_and_unfollows has no total: only numbers by follow_type. The raw
+ * breakdown is always stored; `follows` / `unfollows` are filled from it ONLY
+ * when `semantics` is 'confirmed' (a real call showed what each key means).
+ * Otherwise they stay null — never an invented total.
+ */
+export const ACCOUNT_FOLLOWS_BREAKDOWN = {
+  metric: 'follows_and_unfollows',
+  breakdown: 'follow_type',
+  semantics: 'unverified' as 'confirmed' | 'unverified',
+  /** Key of the breakdown → derived column (used only when confirmed). */
+  keys: { follows: 'FOLLOWER', unfollows: 'NON_FOLLOWER' },
+  note: 'Documented by Meta as FOLLOWER = accounts that followed, NON_FOLLOWER = accounts that unfollowed or left Instagram; not yet confirmed by a real call.',
+} as const satisfies { metric: AccountMetric; breakdown: string; semantics: string; keys: Record<string, string>; note: string };

@@ -60,6 +60,12 @@ export type TickSummary = {
   metricsRetryScheduled: number;
   metricsPaused: number;
   metricsReleased: number;
+  /** Account metrics phase (lib/insights/account-collector.ts): accounts claimed, runs collected, retries, paused, given back. */
+  accountMetricsClaimed: number;
+  accountMetricsCollected: number;
+  accountMetricsRetryScheduled: number;
+  accountMetricsPaused: number;
+  accountMetricsReleased: number;
   durationMs: number;
 };
 
