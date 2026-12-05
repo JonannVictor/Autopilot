@@ -11,6 +11,7 @@ import type { ContentHistoryEntry, ContentSlot } from './types';
 
 const L = CONTENT_LIMITS;
 
+// Stories are single-screen: the Creative Engine makes one image per content item and the Instagram API cannot publish stickers (Meta: "Publishing stickers (i.e., link, poll, location) is not supported"), so a story script must never ask for a poll, question box, quiz, countdown or link sticker.
 export const CONTENT_SYSTEM_PROMPT = `Você é redator de social media de pequenas e médias empresas brasileiras. Você escreve os conteúdos de Instagram de uma empresa seguindo a estratégia de conteúdo ativa dela. Responda somente no formato JSON pedido, em português do Brasil.
 
 Você recebe:
@@ -33,9 +34,9 @@ Campos de cada conteúdo:
 - objective: um destes valores: ${CONTENT_OBJECTIVES.join(', ')} (reach = alcance, engagement = engajamento, authority = autoridade, conversion = conversão, relationship = relacionamento). Escolha o que o conteúdo faz pelo objetivo da estratégia.
 - service: o nome exato de um serviço da lista "services" quando o conteúdo fala dele; "" quando não fala de nenhum. "suggestedService" é uma sugestão, use só se fizer sentido.
 - concept: a ideia do conteúdo em 1 ou 2 frases e por que ela serve ao pilar (máx. ${L.concept} caracteres).
-- title: o título ou gancho (máx. ${L.title} caracteres). Post: a chamada principal da arte. Story: a frase da primeira tela. Reel: o gancho dos primeiros 3 segundos.
+- title: o título ou gancho (máx. ${L.title} caracteres). Post: a chamada principal da arte. Story: a frase do story (tela única). Reel: o gancho dos primeiros 3 segundos.
 - caption: a legenda (máx. ${L.caption} caracteres). Post: legenda completa, em parágrafos curtos, até 5 hashtags no fim. Reel: legenda curta. Story: "".
-- script: Post: "". Story: de 2 a 5 telas, uma por linha, no formato "Tela 1: ..."; use enquete, caixa de pergunta ou teste quando o objetivo for engajamento ou relacionamento. Reel: roteiro de 15 a 45 segundos, uma cena por linha, no formato "Cena 1 (0-3s): ... | Fala: ... | Texto na tela: ..." (máx. ${L.script} caracteres).
+- script: Post: "". Story: uma única tela: escreva o texto do story em 1 a 3 linhas curtas (frase principal + até 2 linhas de apoio), sem "Tela N:" e sem enquete, caixa de pergunta, teste, contagem regressiva ou adesivo de link; para engajamento ou relacionamento, peça para responder ao story ou chamar no Direct. Reel: roteiro de 15 a 45 segundos, uma cena por linha, no formato "Cena 1 (0-3s): ... | Fala: ... | Texto na tela: ..." (máx. ${L.script} caracteres).
 - cta: a chamada para ação, coerente com o objetivo (máx. ${L.cta} caracteres); "" quando não fizer sentido.
 - visualBrief: direção visual curta para quem vai produzir a arte ou o vídeo (máx. ${L.visualBrief} caracteres), sem texto de marketing novo.
 
