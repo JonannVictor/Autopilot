@@ -57,7 +57,7 @@ function modelOutput(overrides: Partial<StrategyModelOutput> = {}): StrategyMode
     ],
     formats: {
       post: { purpose: 'Autoridade e educação no feed.' },
-      story: { purpose: 'Relacionamento diário e enquetes.' },
+      story: { purpose: 'Relacionamento diário via resposta e Direct.' },
       reel: { purpose: 'Alcance com dicas rápidas.' },
     },
     warnings: ['Sem diferenciais cadastrados.'],
@@ -219,7 +219,7 @@ describe('validateStrategy', () => {
       ['Conversão', 30],
     ]);
     expect(plan.frequency).toEqual({ posts: 3, stories: 4, reels: 1 });
-    expect(plan.formats.story).toEqual({ share: 50, purpose: 'Relacionamento diário e enquetes.' });
+    expect(plan.formats.story).toEqual({ share: 50, purpose: 'Relacionamento diário via resposta e Direct.' });
     expect(warnings[0]).toBe('Sem diferenciais cadastrados.');
   });
 

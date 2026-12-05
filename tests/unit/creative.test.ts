@@ -14,6 +14,7 @@ import { AIError } from '@/lib/ai/errors';
 import type { AiGenerationRecord } from '@/lib/ai/generations';
 import { createGenerationLimiter } from '@/lib/ai/limiter';
 import { estimateImageCostUsd, findImageModel, IMAGE_MODEL_CATALOG, imageSizeError } from '@/lib/ai/image/models';
+import { createGoogleImageProvider } from '@/lib/ai/image/providers/google';
 import { createOpenAIImageProvider } from '@/lib/ai/image/providers/openai';
 import { createImageService, IMAGE_TASK } from '@/lib/ai/image/service';
 import type { ImageProvider, ImageRequest } from '@/lib/ai/image/types';
@@ -112,10 +113,21 @@ describe('presets and image models', () => {
   });
 
   it('knows the documented models and prices them per token', () => {
-    expect(IMAGE_MODEL_CATALOG.map((model) => model.id)).toEqual(['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst']);
-    expect(findImageModel('gpt-image-2.5-flare-2026-09-08')?.id).toBe('gpt-image-2.5-flare');
+    // OpenAI first by default: Gemini image models have no free tier, so a
+    // Google key without billing must never be picked ahead of OpenAI.
+    // IMAGE_PROVIDER_ORDER=google,openai opts into preferring Gemini.
+    expect(IMAGE_MODEL_CATALOG.map((model) => model.id)).toEqual([
+        'gpt-image-2.5-flare',
+        'gpt-image-2.5-sunburst',
+            'gemini-2.5-flash-image',
+        'gemini-3-pro-image',
+    ]);
     // 1,000 text in ($5/M) + 0 image in + 4,000 out ($30/M) = 0.005 + 0.12
     expect(estimateImageCostUsd('gpt-image-2.5-flare', { textInputTokens: 1000, imageInputTokens: 0, outputTokens: 4000 })).toBe(0.125);
+    // Gemini flash-image: 1,290 output tokens at $30/M = 0.0387 (~$0.039/image).
+    expect(estimateImageCostUsd('gemini-2.5-flash-image', { textInputTokens: 0, imageInputTokens: 0, outputTokens: 1290 })).toBe(0.0387);
+    // Gemini pro-image: 1,290 output tokens at $120/M = 0.1548.
+    expect(estimateImageCostUsd('gemini-3-pro-image', { textInputTokens: 0, imageInputTokens: 0, outputTokens: 1290 })).toBe(0.1548);
     expect(estimateImageCostUsd('unknown-model', { textInputTokens: 1, imageInputTokens: 0, outputTokens: 1 })).toBeNull();
     expect(estimateImageCostUsd('gpt-image-2.5-flare', null)).toBeNull();
   });
@@ -175,10 +187,50 @@ describe('OpenAI image adapter (fake fetch)', () => {
   });
 });
 
-function fakeImageProvider(behavior: Buffer | Error = PNG_1PX): ImageProvider & { calls: ImageRequest[] } {
+describe('Google image adapter (fake fetch)', () => {
+  const request: ImageRequest = { model: 'gemini-2.5-flash-image', prompt: 'A plant.', size: { width: 1024, height: 1280 }, quality: 'medium' };
+
+  it('calls generateContent with the documented body and decodes the image', async () => {
+    const fetchImpl = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () =>
+      jsonResponse(200, {
+        candidates: [
+          {
+            content: { parts: [{ inlineData: { mimeType: 'image/png', data: PNG_1PX.toString('base64') } }] },
+          },
+        ],
+        usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 1290 },
+      }),
+    );
+    const provider = createGoogleImageProvider({ apiKey: 'g-test', fetchImpl });
+    const result = await provider.generateImage(request);
+
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent');
+    expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('g-test');
+    expect(JSON.parse(String(init.body))).toEqual({
+      contents: [{ role: 'user', parts: [{ text: 'A plant.' }] }],
+      generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: '4:5' } },
+    });
+    expect(result.image.equals(PNG_1PX)).toBe(true);
+    expect(result.mimeType).toBe('image/png');
+    expect(result.usage).toEqual({ textInputTokens: 120, imageInputTokens: 0, outputTokens: 1290 });
+    // The key is never a property of the adapter.
+    expect(JSON.stringify(provider)).not.toContain('g-test');
+  });
+
+  it('maps provider failures to AIError codes', async () => {
+    const run = (status: number, body: unknown) =>
+      createGoogleImageProvider({ apiKey: 'k', fetchImpl: async () => jsonResponse(status, body) }).generateImage(request);
+    await expect(run(401, { error: { code: 401, status: 'UNAUTHENTICATED' } })).rejects.toMatchObject({ code: 'not_configured' });
+    await expect(run(429, { error: { code: 429, status: 'RESOURCE_EXHAUSTED' } })).rejects.toMatchObject({ code: 'rate_limited' });
+    await expect(run(200, { candidates: [] })).rejects.toMatchObject({ code: 'invalid_output' });
+    await expect(run(200, { candidates: [{ content: { parts: [{ text: 'no image here' }] } }] })).rejects.toMatchObject({ code: 'invalid_output' });
+  });
+});
+function fakeImageProvider(behavior: Buffer | Error = PNG_1PX, id: ImageProvider['id'] = 'openai'): ImageProvider & { calls: ImageRequest[] } {
   const calls: ImageRequest[] = [];
   return {
-    id: 'openai',
+    id,
     calls,
     async generateImage(request) {
       calls.push(request);
@@ -216,6 +268,33 @@ describe('image service', () => {
       usage: { inputTokens: 100, outputTokens: 1000 },
       metadata: { creative_id: 'c1', size: '1024x1280', quality: 'medium', purpose: 'standard' },
     });
+  });
+
+  it('routes to OpenAI by default, to Gemini with IMAGE_PROVIDER_ORDER=google,openai', async () => {
+    const google = fakeImageProvider(PNG_1PX, 'google');
+    const openai = fakeImageProvider(PNG_1PX, 'openai');
+    // Default (no env): OpenAI first, even with Google configured — Gemini
+    // image models have no free tier, so a Google key without billing must
+    // not be picked ahead of the provider that has credit.
+    const byDefault = createImageService({ providers: [google, openai], recorder: { record: () => undefined } });
+    expect(byDefault.plan('standard')?.id).toBe('gpt-image-2.5-flare');
+    expect(byDefault.plan('high')?.id).toBe('gpt-image-2.5-sunburst');
+    const defaultStandard = await byDefault.generate({ purpose: 'standard', prompt: 'p', size: { width: 1024, height: 1280 }, context: context0 });
+    expect(defaultStandard).toMatchObject({ provider: 'openai', model: 'gpt-image-2.5-flare' });
+
+    // Opt-in: IMAGE_PROVIDER_ORDER=google,openai prefers Gemini.
+    const preferGoogle = createImageService({ providers: [google, openai], providerOrder: ['google', 'openai'], recorder: { record: () => undefined } });
+    expect(preferGoogle.plan('standard')?.id).toBe('gemini-2.5-flash-image');
+    expect(preferGoogle.plan('high')?.id).toBe('gemini-3-pro-image');
+    const standard = await preferGoogle.generate({ purpose: 'standard', prompt: 'p', size: { width: 1024, height: 1280 }, context: context0 });
+    const high = await preferGoogle.generate({ purpose: 'high', prompt: 'p', size: { width: 1008, height: 1792 }, context: context0 });
+    expect(standard).toMatchObject({ provider: 'google', model: 'gemini-2.5-flash-image' });
+    expect(high).toMatchObject({ provider: 'google', model: 'gemini-3-pro-image' });
+
+    // No Google provider configured: OpenAI still serves, even with the opt-in.
+    const onlyOpenai = createImageService({ providers: [openai], providerOrder: ['google', 'openai'], recorder: { record: () => undefined } });
+    expect(onlyOpenai.plan('standard')?.id).toBe('gpt-image-2.5-flare');
+    expect(onlyOpenai.plan('high')?.id).toBe('gpt-image-2.5-sunburst');
   });
 
   it('records failures and refuses without a provider or with an invalid size', async () => {

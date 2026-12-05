@@ -1,5 +1,5 @@
 // Text helpers for content: captions and scripts keep their line breaks (a
-// caption is paragraphs, a story is one frame per line), unlike the one-line
+// caption is paragraphs, a story is a single frame of up to 3 short lines), unlike the one-line
 // texts of the strategy (cleanText in lib/strategy/validate.ts).
 
 /** Trims lines, collapses spaces inside lines and runs of blank lines, cuts at a line/word boundary. */

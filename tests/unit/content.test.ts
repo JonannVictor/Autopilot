@@ -101,7 +101,7 @@ function piece(slot: { slot: number; format: string }, overrides: Partial<Conten
     concept: `Explicar ${w} de um jeito simples.`,
     title: `Guia de ${w} para ${a}`,
     caption: slot.format === 'story' ? '' : `Você sabia que ${w} faz diferença?\n\nComente sua dúvida.`,
-    script: slot.format === 'post' ? '' : `Tela 1: pergunta sobre ${w}\nTela 2: a resposta`,
+    script: slot.format === 'post' ? '' : `Pergunta sobre ${w}: responda ao story ou chame no Direct.`,
     cta: 'Comente sua dúvida',
     visualBrief: 'Foto clara, luz natural.',
     ...overrides,
@@ -673,7 +673,7 @@ describe('parseContentEditForm', () => {
 
   it('requires the texts of the format and validates limits, objective and date', () => {
     const story = parseContentEditForm(form({ ...validEdit, script: '' }), { ...options, format: 'story' });
-    expect(story).toMatchObject({ ok: false, fieldErrors: { script: 'Informe as telas do story.' } });
+    expect(story).toMatchObject({ ok: false, fieldErrors: { script: 'Informe o texto do story.' } });
     const post = parseContentEditForm(
       form({ ...validEdit, title: '', caption: 'x'.repeat(2201), objective: 'vendas', planned_date: '2026-13-40', cta: 'c'.repeat(201) }),
       options,

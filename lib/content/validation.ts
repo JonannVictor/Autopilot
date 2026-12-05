@@ -93,7 +93,7 @@ export function parseContentEditForm(formData: FormData, { format, pillars, serv
   if (caption.length > L.caption) errors.caption = tooLong('Legenda', L.caption);
   else if (uses.includes('caption') && !caption) errors.caption = 'Informe a legenda.';
   if (script.length > L.script) errors.script = tooLong('Roteiro', L.script);
-  else if (uses.includes('script') && !script) errors.script = format === 'story' ? 'Informe as telas do story.' : 'Informe o roteiro.';
+  else if (uses.includes('script') && !script) errors.script = format === 'story' ? 'Informe o texto do story.' : 'Informe o roteiro.';
 
   const cta = oneLine(readString(formData, 'cta'));
   if (cta.length > L.cta) errors.cta = tooLong('CTA', L.cta);
