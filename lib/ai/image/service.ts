@@ -11,7 +11,18 @@
 import { AIError } from '../errors';
 import { logGenerationRecorder, safeRecord, type GenerationRecorder } from '../generations';
 import type { GenerationContext } from '../service';
-import { estimateImageCostUsd, IMAGE_MODEL_CATALOG, imageSizeError, type ImageModelSpec, type ImagePurpose, type ImageQuality, type ImageSize, type ImageUsage } from './models';
+import {
+  DEFAULT_IMAGE_PROVIDER_ORDER,
+  estimateImageCostUsd,
+  IMAGE_MODEL_CATALOG,
+  imageSizeError,
+  type ImageModelSpec,
+  type ImageProviderId,
+  type ImagePurpose,
+  type ImageQuality,
+  type ImageSize,
+  type ImageUsage,
+} from './models';
 import type { ImageProvider, ImageResult } from './types';
 
 /** Task recorded in ai_generations for every image call. */
@@ -43,6 +54,16 @@ export interface ImageService {
 export type ImageServiceOptions = {
   providers: readonly ImageProvider[];
   recorder?: GenerationRecorder;
+  /**
+   * Provider preference order (default: OpenAI first). The catalog is ranked
+   * by this order, so the first configured provider that serves a purpose
+   * wins. OpenAI stays the default because the Gemini image models have no
+   * free tier: a Google key without billing must never be picked ahead of
+   * the provider that has credit. Pass ['google', 'openai'] to prefer
+   * Gemini once its key has billing enabled. Unknown ids are ignored;
+   * duplicates are removed. Set it with IMAGE_PROVIDER_ORDER=google,openai.
+   */
+  providerOrder?: readonly ImageProviderId[];
   catalog?: readonly ImageModelSpec[];
   now?: () => number;
 };
@@ -51,11 +72,19 @@ function isAbort(error: unknown, signal?: AbortSignal): boolean {
   return Boolean(signal?.aborted) || (error instanceof Error && error.name === 'AbortError');
 }
 
-export function createImageService({ providers, recorder = logGenerationRecorder, catalog = IMAGE_MODEL_CATALOG, now = () => Date.now() }: ImageServiceOptions): ImageService {
+export function createImageService({
+  providers,
+  providerOrder = DEFAULT_IMAGE_PROVIDER_ORDER,
+  recorder = logGenerationRecorder,
+  catalog = IMAGE_MODEL_CATALOG,
+  now = () => Date.now(),
+}: ImageServiceOptions): ImageService {
   const byId = new Map(providers.map((provider) => [provider.id, provider]));
-  const plan = (purpose: ImagePurpose) => catalog.find((model) => model.purpose === purpose && byId.has(model.provider)) ?? null;
+    const rank = new Map(providerOrder.map((id, index) => [id, index]));
+  const orderedCatalog = [...catalog].sort((a, b) => (rank.get(a.provider) ?? providerOrder.length) - (rank.get(b.provider) ?? providerOrder.length));
+  const plan = (purpose: ImagePurpose) => orderedCatalog.find((model) => model.purpose === purpose && byId.has(model.provider)) ?? null;
 
-  return {
+    return {
     plan,
 
     async generate({ purpose, prompt, size, context, signal }: ImageGenerationRequest): Promise<ImageGeneration> {
