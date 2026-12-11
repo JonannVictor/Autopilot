@@ -145,7 +145,7 @@ async function placeLogo(logo: Buffer, brief: CreativeBrief): Promise<OverlayOpt
   const story = preset.aspectRatio === '9:16';
   const textAtTop = brief.textOverlay.mode !== 'none' && brief.textOverlay.position === 'top';
   const top = textAtTop
-    ? Math.round(height * (story ? 0.8 : 0.95)) - logoH
+    ? Math.round(height * 0.95) - logoH
     : Math.round(height * (story ? 0.14 : 0)) + (story ? 0 : margin);
   return { input, left, top };
 }
