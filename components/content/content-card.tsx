@@ -8,7 +8,7 @@
 // piece opened with ?item=) renders them on the server too, which is also how
 // browsers without JavaScript edit.
 
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronDown } from 'lucide-react';
+import { AlertTriangle, Archive, CalendarDays, CheckCircle2, ChevronDown, Undo2 } from 'lucide-react';
 import { formatDateTime } from '@/components/strategy/strategy-view';
 import { FORMAT_ICONS, pillarStyle } from '@/components/ui/visuals';
 import { CONTENT_FORMAT_LABELS, OBJECTIVE_LABELS, type ContentFormat } from '@/lib/content/constants';
@@ -22,6 +22,7 @@ import { PublishPanel } from '@/components/publishing/publish-panel';
 import type { PublicationView } from '@/lib/publishing/types';
 import type { PublishChecklist } from '@/lib/publishing/validation';
 import { DraftActions, type ServiceOption } from './draft-actions';
+import { archivePublishedContentAction, unarchivePublishedContentAction } from '@/app/(app)/content/actions';
 import { formatPlannedDate, SCRIPT_LABELS, STATUS_LABELS } from './labels';
 import { ContentHistory, ReopenButton } from './review-actions';
 
@@ -248,7 +249,21 @@ export function ContentCard(props: ContentCardProps) {
           {approved && (
             <div className="content-actions">
               {published ? (
-                <p className="hint">Publicado: este conteúdo é o registro do que foi ao ar e não pode mais ser reaberto para revisão.</p>
+                <>
+                  <p className="hint">Publicado: este conteúdo é o registro do que foi ao ar e não pode mais ser reaberto para revisão.</p>
+                  {props.canApprove && item.status === 'published' && (
+                    <form action={archivePublishedContentAction} className="action-row">
+                      <input type="hidden" name="id" value={item.id} />
+                      <button type="submit" className="btn small ghost"><Archive size={14} aria-hidden /> Arquivar</button>
+                    </form>
+                  )}
+                  {props.canApprove && item.status === 'archived' && (
+                    <form action={unarchivePublishedContentAction} className="action-row">
+                      <input type="hidden" name="id" value={item.id} />
+                      <button type="submit" className="btn small ghost"><Undo2 size={14} aria-hidden /> Desarquivar</button>
+                    </form>
+                  )}
+                </>
               ) : props.canApprove && item.status === 'approved' ? (
                 <div className="action-row">
                   <ReopenButton item={reviewed} mounted={expanded} />
