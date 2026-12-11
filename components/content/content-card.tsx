@@ -23,6 +23,9 @@ import type { PublicationView } from '@/lib/publishing/types';
 import type { PublishChecklist } from '@/lib/publishing/validation';
 import { DraftActions, type ServiceOption } from './draft-actions';
 import { archivePublishedContentAction, unarchivePublishedContentAction } from '@/app/(app)/content/actions';
+import { useActionState } from 'react';
+import { FormAlert } from '@/components/auth/form-parts';
+import { initialFormState, type FormState } from '@/lib/auth/form-state';
 import { formatPlannedDate, SCRIPT_LABELS, STATUS_LABELS } from './labels';
 import { ContentHistory, ReopenButton } from './review-actions';
 
@@ -252,16 +255,10 @@ export function ContentCard(props: ContentCardProps) {
                 <>
                   <p className="hint">Publicado: este conteúdo é o registro do que foi ao ar e não pode mais ser reaberto para revisão.</p>
                   {props.canApprove && published && (
-                    <form action={async (formData) => { await archivePublishedContentAction(formData); }} className="action-row">
-                      <input type="hidden" name="id" value={item.id} />
-                      <button type="submit" className="btn small ghost"><Archive size={14} aria-hidden /> Arquivar</button>
-                    </form>
+                    <PublishedArchiveForm contentId={item.id} mode="archive" />
                   )}
                   {props.canApprove && item.status === 'archived' && (
-                    <form action={async (formData) => { await unarchivePublishedContentAction(formData); }} className="action-row">
-                      <input type="hidden" name="id" value={item.id} />
-                      <button type="submit" className="btn small ghost"><Undo2 size={14} aria-hidden /> Desarquivar</button>
-                    </form>
+                    <PublishedArchiveForm contentId={item.id} mode="unarchive" />
                   )}
                 </>
               ) : props.canApprove && item.status === 'approved' ? (
@@ -278,5 +275,31 @@ export function ContentCard(props: ContentCardProps) {
         </div>
       </div>
     </article>
+  );
+}
+
+
+type PublishedArchiveFormProps = {
+  contentId: string;
+  mode: 'archive' | 'unarchive';
+};
+
+function PublishedArchiveForm({ contentId, mode }: PublishedArchiveFormProps) {
+  const action = mode === 'archive' ? archivePublishedContentAction : unarchivePublishedContentAction;
+  const [state, dispatch, pending] = useActionState(
+    async (_previous: FormState, formData: FormData) => action(formData),
+    initialFormState,
+  );
+  const isArchive = mode === 'archive';
+
+  return (
+    <form action={dispatch} className="action-row">
+      <input type="hidden" name="content_id" value={contentId} />
+      <button type="submit" className="btn small ghost" disabled={pending}>
+        {isArchive ? <Archive size={14} aria-hidden /> : <Undo2 size={14} aria-hidden />}
+        {pending ? (isArchive ? 'Arquivando…' : 'Desarquivando…') : isArchive ? 'Arquivar' : 'Desarquivar'}
+      </button>
+      <FormAlert state={state} />
+    </form>
   );
 }
