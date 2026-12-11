@@ -137,10 +137,7 @@ async function placeLogo(logo: Buffer, brief: CreativeBrief): Promise<OverlayOpt
   const boxH = Math.round(height * (preset.aspectRatio === '9:16' ? 0.06 : 0.085));
   const scaled = await sharp(logo).rotate().ensureAlpha().resize({ width: boxW, height: boxH, fit: 'inside', withoutEnlargement: false }).png().toBuffer({ resolveWithObject: true });
   const { width: logoW, height: logoH } = scaled.info;
-
   const input = scaled.data;
-  const logoW = scaled.info.width;
-  const logoH = scaled.info.height;
 
   // Away from the text: text at the bottom → logo at the top, and vice versa. Stories keep clear of Instagram's bars.
   const margin = Math.round(width * 0.05);
