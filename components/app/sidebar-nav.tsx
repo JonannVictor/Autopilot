@@ -1,6 +1,6 @@
 'use client';
 
-import { BrainCircuit, CalendarDays, Layers, LayoutDashboard, Menu, Settings, Target, X, type LucideIcon } from 'lucide-react';
+import { BrainCircuit, CalendarDays, ChartLine, Layers, LayoutDashboard, Menu, Settings, Target, X, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, type MouseEvent, type ReactNode } from 'react';
@@ -17,6 +17,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { href: '/strategy', label: 'Estratégia', short: 'Estratégia', icon: Target },
       { href: '/content', label: 'Conteúdos', short: 'Conteúdos', icon: Layers },
       { href: '/calendar', label: 'Calendário', short: 'Calendário', icon: CalendarDays },
+      { href: '/insights', label: 'Insights', short: 'Insights', icon: ChartLine },
     ],
   },
   { label: 'Organização', items: [{ href: '/settings', label: 'Configurações', short: 'Ajustes', icon: Settings }] },
