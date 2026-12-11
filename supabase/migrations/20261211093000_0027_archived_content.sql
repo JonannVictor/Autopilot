@@ -19,7 +19,7 @@ create or replace function private.enforce_content_lifecycle()
 returns trigger
 language plpgsql
 set search_path = ''
-as $
+as $$
 begin
   if (select auth.uid()) is null then
     return new;
@@ -39,7 +39,7 @@ begin
 
   return new;
 end;
-$;
+$$;
 
 create or replace function private.enforce_content_approval()
 returns trigger
