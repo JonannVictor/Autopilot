@@ -32,6 +32,7 @@ import { localDate } from '@/lib/strategy/engine';
 import { getActiveStrategy } from '@/lib/strategy/repository';
 import { removeContentCreativeFiles } from '@/lib/creative/storage';
 import { hasPublishedPublication } from '@/lib/publishing/repository';
+import { canArchivePublishedContent, restoredArchivedContentStatus } from '@/lib/content/archive';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
@@ -195,15 +196,14 @@ export async function archivePublishedContentAction(formData: FormData): Promise
 
   try {
     const item = await getContentItem(supabase, organizationId, parsed.data);
-    if (!item || item.status !== 'published') return { error: GONE };
-    if (!(await hasPublishedPublication(supabase, organizationId, parsed.data))) return { error: GONE };
+    if (!item || !canArchivePublishedContent(item.status, await hasPublishedPublication(supabase, organizationId, parsed.data))) return { error: GONE };
 
     const { data, error } = await supabase
       .from('content_items')
       .update({ status: 'archived' })
       .eq('id', parsed.data)
       .eq('organization_id', organizationId)
-      .eq('status', 'published')
+      .in('status', ['approved', 'scheduled'])
       .select('id')
       .maybeSingle();
     if (error) throw error;
@@ -231,7 +231,7 @@ export async function unarchivePublishedContentAction(formData: FormData): Promi
 
     const { data, error } = await supabase
       .from('content_items')
-      .update({ status: 'published' })
+      .update({ status: restoredArchivedContentStatus(item.status) ?? 'approved' })
       .eq('id', parsed.data)
       .eq('organization_id', organizationId)
       .eq('status', 'archived')
