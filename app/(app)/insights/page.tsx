@@ -37,8 +37,7 @@ function displayMetric(value: number | null): string {
 }
 
 function checkpointStatus(metrics: PublicationMetrics | null, snapshot: MetricSnapshot | null): string {
-  if (snapshot) return 'collected';
-  if (!metrics) return '—';
+  if (!metrics) return snapshot ? 'collected' : '—';
   const latest = [...CHECKPOINTS[metrics.mediaKind]].reverse()
     .map((spec) => metrics.checkpoints[spec.name])
     .find((checkpoint) => checkpoint !== undefined);
