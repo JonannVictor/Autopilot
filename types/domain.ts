@@ -7,6 +7,6 @@ export type OrgRole = 'owner' | 'admin' | 'member';
 export type AutonomyLevel = 'assisted' | 'autonomous';
 export type ContentPlatform = 'instagram' | 'facebook' | 'linkedin' | 'tiktok';
 export type ContentType = 'post' | 'carousel' | 'story' | 'reel';
-export type ContentStatus = 'draft' | 'review' | 'approved' | 'scheduled' | 'published' | 'rejected';
+export type ContentStatus = 'draft' | 'review' | 'approved' | 'scheduled' | 'published' | 'archived' | 'rejected';
 export type StrategyStatus = 'draft' | 'active' | 'archived';
 export type BrandAssetType = 'logo' | 'image' | 'font' | 'document' | 'other';
