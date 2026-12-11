@@ -251,7 +251,7 @@ export function ContentCard(props: ContentCardProps) {
               {published ? (
                 <>
                   <p className="hint">Publicado: este conteúdo é o registro do que foi ao ar e não pode mais ser reaberto para revisão.</p>
-                  {props.canApprove && item.status === 'published' && (
+                  {props.canApprove && published && (
                     <form action={async (formData) => { await archivePublishedContentAction(formData); }} className="action-row">
                       <input type="hidden" name="id" value={item.id} />
                       <button type="submit" className="btn small ghost"><Archive size={14} aria-hidden /> Arquivar</button>
