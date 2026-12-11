@@ -252,13 +252,13 @@ export function ContentCard(props: ContentCardProps) {
                 <>
                   <p className="hint">Publicado: este conteúdo é o registro do que foi ao ar e não pode mais ser reaberto para revisão.</p>
                   {props.canApprove && item.status === 'published' && (
-                    <form action={archivePublishedContentAction} className="action-row">
+                    <form action={async (formData) => { await archivePublishedContentAction(formData); }} className="action-row">
                       <input type="hidden" name="id" value={item.id} />
                       <button type="submit" className="btn small ghost"><Archive size={14} aria-hidden /> Arquivar</button>
                     </form>
                   )}
                   {props.canApprove && item.status === 'archived' && (
-                    <form action={unarchivePublishedContentAction} className="action-row">
+                    <form action={async (formData) => { await unarchivePublishedContentAction(formData); }} className="action-row">
                       <input type="hidden" name="id" value={item.id} />
                       <button type="submit" className="btn small ghost"><Undo2 size={14} aria-hidden /> Desarquivar</button>
                     </form>
