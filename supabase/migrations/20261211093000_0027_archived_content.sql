@@ -12,6 +12,35 @@ alter table public.content_items
   add constraint content_items_status_check
     check (status in ('draft', 'review', 'approved', 'scheduled', 'published', 'archived', 'rejected'));
 
+-- The existing lifecycle rule normally reserves published for the publisher.
+-- Restoring an archived row is the sole user-side exception: its publication
+-- already exists and published_at is deliberately left unchanged.
+create or replace function private.enforce_content_lifecycle()
+returns trigger
+language plpgsql
+set search_path = ''
+as $
+begin
+  if (select auth.uid()) is null then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    if new.status <> 'draft' or new.published_at is not null then
+      raise exception 'New content starts as a draft' using errcode = '23514';
+    end if;
+    return new;
+  end if;
+
+  if (new.status = 'published' and old.status not in ('published', 'archived'))
+     or new.published_at is distinct from old.published_at then
+    raise exception 'Content is published by the publisher, not by users' using errcode = '23514';
+  end if;
+
+  return new;
+end;
+$;
+
 create or replace function private.enforce_content_approval()
 returns trigger
 language plpgsql
