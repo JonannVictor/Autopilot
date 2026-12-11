@@ -1,6 +1,7 @@
 import { Activity, Heart, MessageCircle, Repeat2, Save, Users } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-header';
 import { listContentItems } from '@/lib/content/repository';
+import { CHECKPOINTS } from '@/lib/insights/policy';
 import { getPublicationMetrics, listMetricSnapshots } from '@/lib/insights/repository';
 import type { MetricSnapshot, PublicationMetrics } from '@/lib/insights/types';
 import { requireCurrentOrganization } from '@/lib/organization/current';
@@ -38,9 +39,9 @@ function displayMetric(value: number | null): string {
 function checkpointStatus(metrics: PublicationMetrics | null, snapshot: MetricSnapshot | null): string {
   if (snapshot) return 'collected';
   if (!metrics) return '—';
-  const latest = Object.values(metrics.checkpoints)
-    .filter((checkpoint) => checkpoint.status !== 'pending')
-    .sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))[0];
+  const latest = [...CHECKPOINTS[metrics.mediaKind]].reverse()
+    .map((spec) => metrics.checkpoints[spec.name])
+    .find((checkpoint) => checkpoint !== undefined);
   return latest?.status ?? '—';
 }
 
