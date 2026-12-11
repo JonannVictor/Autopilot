@@ -11,6 +11,7 @@ export const STATUS_LABELS: Record<ContentStatus, string> = {
   approved: 'Aprovado',
   scheduled: 'Agendado',
   published: 'Publicado',
+  archived: 'Arquivado',
   rejected: 'Rejeitado',
 };
 
