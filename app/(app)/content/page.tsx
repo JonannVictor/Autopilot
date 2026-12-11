@@ -41,13 +41,15 @@ const REVIEW_TABS = [
   { key: 'all', label: 'Todos' },
   { key: 'review', label: 'Para revisar' },
   { key: 'approved', label: 'Aprovados' },
+  { key: 'archived', label: 'Arquivados' },
 ] as const;
 type ReviewTab = (typeof REVIEW_TABS)[number]['key'];
 
 function inTab(item: ContentItem, tab: ReviewTab): boolean {
   if (tab === 'review') return item.status === 'draft' || item.status === 'review';
-  if (tab === 'approved') return isApproved(item.status);
-  return true;
+  if (tab === 'approved') return isApproved(item.status) && item.status !== 'archived';
+  if (tab === 'archived') return item.status === 'archived';
+  return item.status !== 'archived';
 }
 
 /** Items generated together (same batch) form a week of the plan; manual/older items group by themselves. */
@@ -111,9 +113,10 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
   const strategyPillars = strategy?.pillars.map((pillar) => pillar.name) ?? [];
   const focusHref = (id: string) => `/content?${tab === 'all' ? '' : `status=${tab}&`}item=${id}#content-${id}`;
   const counts: Record<ReviewTab, number> = {
-    all: items.length,
+    all: items.filter((item) => inTab(item, 'all')).length,
     review: items.filter((item) => inTab(item, 'review')).length,
     approved: items.filter((item) => inTab(item, 'approved')).length,
+    archived: items.filter((item) => inTab(item, 'archived')).length,
   };
   const shown = items.filter((item) => inTab(item, tab));
   const now = new Date();
@@ -182,7 +185,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
               <div className="card">
                 <EmptyState
                   icon={tab === 'approved' ? CheckCircle2 : ListChecks}
-                  title={tab === 'approved' ? 'Nenhum conteúdo aprovado ainda.' : 'Nenhum rascunho para revisar.'}
+                  title={tab === 'approved' ? 'Nenhum conteúdo aprovado ainda.' : tab === 'archived' ? 'Nenhum conteúdo arquivado.' : 'Nenhum rascunho para revisar.'}
                 />
               </div>
             ) : (

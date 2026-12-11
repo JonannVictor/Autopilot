@@ -179,3 +179,70 @@ export async function reopenContentAction(_prev: FormState, formData: FormData):
   refresh();
   return { message: 'Conteúdo reaberto para revisão.' };
 }
+
+
+/**
+ * Archiving is an organization-scoped list operation, not a publication
+ * mutation. Only a published item can be archived; the publication record
+ * and the approved content itself remain final and unchanged.
+ */
+export async function archivePublishedContentAction(formData: FormData): Promise<FormState> {
+  const auth = await authorize(canApproveContent, FORBIDDEN_APPROVAL);
+  if ('error' in auth) return { error: auth.error };
+  const { organizationId, supabase } = auth.worker;
+  const parsed = parseContentIdForm(formData);
+  if (!parsed.ok) return { error: parsed.fieldErrors.id };
+
+  try {
+    const item = await getContentItem(supabase, organizationId, parsed.data);
+    if (!item || item.status !== 'published') return { error: GONE };
+    if (!(await hasPublishedPublication(supabase, organizationId, parsed.data))) return { error: GONE };
+
+    const { data, error } = await supabase
+      .from('content_items')
+      .update({ status: 'archived' })
+      .eq('id', parsed.data)
+      .eq('organization_id', organizationId)
+      .eq('status', 'published')
+      .select('id')
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return { error: GONE };
+  } catch (error) {
+    return { error: writeError('archive published content', error) };
+  }
+
+  refresh();
+  return { message: 'Publicação arquivada.' };
+}
+
+/** Reverses only the archive flag. It never reopens the content for review. */
+export async function unarchivePublishedContentAction(formData: FormData): Promise<FormState> {
+  const auth = await authorize(canApproveContent, FORBIDDEN_APPROVAL);
+  if ('error' in auth) return { error: auth.error };
+  const { organizationId, supabase } = auth.worker;
+  const parsed = parseContentIdForm(formData);
+  if (!parsed.ok) return { error: parsed.fieldErrors.id };
+
+  try {
+    const item = await getContentItem(supabase, organizationId, parsed.data);
+    if (!item || item.status !== 'archived') return { error: GONE };
+    if (!(await hasPublishedPublication(supabase, organizationId, parsed.data))) return { error: GONE };
+
+    const { data, error } = await supabase
+      .from('content_items')
+      .update({ status: 'published' })
+      .eq('id', parsed.data)
+      .eq('organization_id', organizationId)
+      .eq('status', 'archived')
+      .select('id')
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return { error: GONE };
+  } catch (error) {
+    return { error: writeError('unarchive published content', error) };
+  }
+
+  refresh();
+  return { message: 'Publicação desarquivada.' };
+}

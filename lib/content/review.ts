@@ -10,7 +10,7 @@ import type { ContentItem } from './types';
 /** Working states: content still being reviewed (every member edits them). */
 export const WORKING_STATUSES = ['draft', 'review'] as const satisfies readonly ContentStatus[];
 /** States that carry an approval: content is frozen in them (0016). */
-export const APPROVED_STATUSES = ['approved', 'scheduled', 'published'] as const satisfies readonly ContentStatus[];
+export const APPROVED_STATUSES = ['approved', 'scheduled', 'published', 'archived'] as const satisfies readonly ContentStatus[];
 
 export function isApproved(status: ContentStatus): boolean {
   return (APPROVED_STATUSES as readonly ContentStatus[]).includes(status);
