@@ -24,7 +24,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
 ];
 
 /** The five sections of the phone tab bar; settings stay in the menu. */
-const TAB_ITEMS = NAV_GROUPS.flatMap((group) => group.items).filter((item) => item.href !== '/settings');
+const TAB_ITEMS = NAV_GROUPS.flatMap((group) => group.items).filter((item) => item.href !== '/settings' && item.href !== '/insights');
 
 function useIsActive() {
   const pathname = usePathname();
