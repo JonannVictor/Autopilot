@@ -133,7 +133,7 @@ export default async function InsightsPage() {
             <div>
               <div className="eyebrow">DESEMPENHO POR PUBLICAÇÃO</div>
               <h2 className="strategy-section-title">Publicações</h2>
-              <p className="hint">Todas as publicações com métricas disponíveis nesta organização · {rows.length} {rows.length === 1 ? 'publicação' : 'publicações'}</p>
+              <p className="hint">Publicações publicadas nesta organização · {rows.length} {rows.length === 1 ? 'publicação' : 'publicações'}</p>
             </div>
             <Activity size={20} aria-hidden />
           </div>
