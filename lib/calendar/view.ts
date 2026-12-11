@@ -13,7 +13,7 @@ export type CalendarView = (typeof CALENDAR_VIEWS)[number];
 export const VIEW_LABELS: Record<CalendarView, string> = { month: 'Mês', week: 'Semana', day: 'Dia' };
 
 export const CALENDAR_FORMATS = ['post', 'story', 'reel', 'carousel'] as const satisfies readonly ContentType[];
-export const CALENDAR_STATUSES = ['draft', 'review', 'approved', 'scheduled', 'published', 'rejected'] as const satisfies readonly ContentStatus[];
+export const CALENDAR_STATUSES = ['draft', 'review', 'approved', 'scheduled', 'published', 'archived', 'rejected'] as const satisfies readonly ContentStatus[];
 
 export type CalendarFilters = {
   format: ContentType | null;
