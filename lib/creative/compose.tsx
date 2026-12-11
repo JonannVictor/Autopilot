@@ -129,52 +129,23 @@ async function renderOverlay(brief: CreativeBrief): Promise<Buffer> {
   return Buffer.from(await response.arrayBuffer());
 }
 
-/** Logo scaled to fit its box, on a plate when it is transparent; with its placement. */
+/** Logo scaled to fit its box, composited transparently, with its placement. */
 async function placeLogo(logo: Buffer, brief: CreativeBrief): Promise<OverlayOptions> {
   const preset = CREATIVE_PRESETS[brief.preset];
   const { width, height } = preset;
-  const boxW = Math.round(width * 0.2);
+  const boxW = Math.round(width * 0.12);
   const boxH = Math.round(height * (preset.aspectRatio === '9:16' ? 0.06 : 0.085));
-  const pad = Math.round(width * 0.018);
-
   const scaled = await sharp(logo).rotate().ensureAlpha().resize({ width: boxW, height: boxH, fit: 'inside', withoutEnlargement: false }).png().toBuffer({ resolveWithObject: true });
   const { width: logoW, height: logoH } = scaled.info;
-
-  // Average color of the visible pixels decides the plate (dark logo → light plate, and vice versa).
-  const { data, info } = await sharp(scaled.data).raw().toBuffer({ resolveWithObject: true });
-  let sum = 0;
-  let count = 0;
-  let transparent = 0;
-  for (let index = 0; index < data.length; index += info.channels) {
-    const alpha = data[index + 3];
-    if (alpha < 250) transparent++;
-    if (alpha < 128) continue;
-    sum += luminance([data[index], data[index + 1], data[index + 2]]);
-    count++;
-  }
-  const hasTransparency = transparent > (data.length / info.channels) * 0.05;
-  const light = count > 0 && sum / count > 0.6;
-
-  let input = scaled.data;
-  let plateW = logoW;
-  let plateH = logoH;
-  if (hasTransparency) {
-    plateW = logoW + pad * 2;
-    plateH = logoH + pad * 2;
-    const fill = light ? 'rgba(17,17,20,0.78)' : 'rgba(255,255,255,0.92)';
-    const plate = Buffer.from(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${plateW}" height="${plateH}"><rect width="${plateW}" height="${plateH}" rx="${Math.round(pad * 1.2)}" fill="${fill}"/></svg>`,
-    );
-    input = await sharp(plate).composite([{ input: scaled.data, left: pad, top: pad }]).png().toBuffer();
-  }
+  const input = scaled.data;
 
   // Away from the text: text at the bottom → logo at the top, and vice versa. Stories keep clear of Instagram's bars.
   const margin = Math.round(width * 0.05);
-  const left = width - plateW - margin;
+  const left = width - logoW - margin;
   const story = preset.aspectRatio === '9:16';
   const textAtTop = brief.textOverlay.mode !== 'none' && brief.textOverlay.position === 'top';
   const top = textAtTop
-    ? Math.round(height * (story ? 0.8 : 0.95)) - plateH
+    ? Math.round(height * (story ? 0.8 : 0.95)) - logoH
     : Math.round(height * (story ? 0.14 : 0)) + (story ? 0 : margin);
   return { input, left, top };
 }
