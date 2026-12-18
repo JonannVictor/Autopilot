@@ -321,7 +321,7 @@ describe('creative planner', () => {
   it('uses the content text verbatim, the valid brand colors and the logo', () => {
     const result = plan();
     expect(result).toMatchObject({ preset: 'feed_portrait', width: 1024, height: 1280, aspectRatio: '4:5', logoUrl: 'https://bemviver.com.br/logo.png' });
-    expect(result.overlay).toEqual({ headline: 'Pele bonita começa com rotina', cta: 'Agende pelo direct' });
+    expect(result.overlay).toEqual({ headline: 'Pele bonita começa com rotina', body: null, cta: 'Agende pelo direct' });
     expect(result.brandColors).toEqual(['#7c3aed', '#ffffff']);
     expect(result.fallbacks).toEqual([]);
     expect(validBrandColors([{ hex: '#ABC' }, { hex: 'nope' }, { hex: '#abc' }])).toEqual(['#aabbcc']);
@@ -329,7 +329,7 @@ describe('creative planner', () => {
 
   it('never draws a commercial claim the Brand Brain does not state (price, phone, promotion…)', () => {
     const priced = plan({ title: 'Limpeza de pele por R$ 99 só hoje', cta: 'Ligue (81) 99999-0000' });
-    expect(priced.overlay).toEqual({ headline: null, cta: null });
+    expect(priced.overlay).toEqual({ headline: null, body: null, cta: null });
     expect(priced.fallbacks).toEqual(expect.arrayContaining(['headline_claim_removed', 'cta_claim_removed']));
     // The price the Brand Brain states is allowed.
     expect(plan({ title: 'Limpeza de pele por R$ 150' }).overlay.headline).toBe('Limpeza de pele por R$ 150');
@@ -506,7 +506,7 @@ function fakeAI(output: BriefModelOutput | Error = MODEL_BRIEF): AIService & { c
   return service as unknown as AIService & { calls: number };
 }
 
-const COMPOSED = { final: Buffer.from('final'), base: Buffer.from('base'), preview: Buffer.from('preview'), width: 1024, height: 1280, byteSize: 5 };
+const COMPOSED = { finals: [Buffer.from('final')], base: Buffer.from('base'), previews: [Buffer.from('preview')], width: 1024, height: 1280, byteSize: 5 };
 
 function deps(overrides: Partial<CreativeDeps> = {}) {
   const store = { complete: vi.fn(async () => undefined), fail: vi.fn(async () => undefined) };
@@ -778,15 +778,15 @@ describe('composition', () => {
     const logo = await solid(400, 160, '#111111', 'png', true);
     const result = await composeCreative({ image: generated, brief: brief(), logo });
 
-    const final = await sharp(result.final).metadata();
+    const final = await sharp(result.finals[0]).metadata();
     expect(final).toMatchObject({ format: 'jpeg', width: 1024, height: 1280, space: 'srgb' });
     expect(final.icc).toBeDefined();
-    expect(result.byteSize).toBe(result.final.length);
+    expect(result.byteSize).toBe(result.finals[0].length);
     expect(await sharp(result.base).metadata()).toMatchObject({ format: 'jpeg', width: 1024, height: 1280 });
-    expect(await sharp(result.preview).metadata()).toMatchObject({ format: 'jpeg', width: 540 });
+    expect(await sharp(result.previews[0]).metadata()).toMatchObject({ format: 'jpeg', width: 540 });
 
     // Text and logo changed the image: the final is not the base.
-    const [baseStats, finalStats] = await Promise.all([sharp(result.base).stats(), sharp(result.final).stats()]);
+    const [baseStats, finalStats] = await Promise.all([sharp(result.base).stats(), sharp(result.finals[0]).stats()]);
     expect(Math.abs(baseStats.channels[2].mean - finalStats.channels[2].mean)).toBeGreaterThan(1);
   }, 30_000);
 
@@ -794,7 +794,7 @@ describe('composition', () => {
     const generated = await solid(900, 1600, '#10b981', 'png');
     const storyPlan = planCreative({ format: 'story', title: 'x'.repeat(95), cta: null }, context({ logoUrl: null }));
     const result = await composeCreative({ image: generated, brief: validateBrief(MODEL_BRIEF, storyPlan, context()), logo: null });
-    expect(await sharp(result.final).metadata()).toMatchObject({ format: 'jpeg', width: 1008, height: 1792 });
+    expect(await sharp(result.finals[0]).metadata()).toMatchObject({ format: 'jpeg', width: 1008, height: 1792 });
   }, 30_000);
 
   it('picks readable text colors and smaller type for longer headlines', () => {
@@ -943,5 +943,64 @@ describe('image keys and backend writes never reach the client', () => {
     for (const path of client) {
       expect(read(path), path).not.toMatch(/@\/lib\/ai\/image\/(server|service|providers)|@\/lib\/creative\/(server|service|storage|compose|logo|repository)|@\/lib\/supabase\/admin/);
     }
+  });
+});
+
+describe('story sequence creative', () => {
+  const SCRIPT =
+    'Quem agenda pelo WhatsApp conhece essa correria.\n---\nCom agendamento online, o cliente escolhe sozinho.\nTu só confirma o horário.\n---\nHoje tu agenda como? Responde ao story.';
+  const storyContent = { format: 'story', title: 'Quem agenda pelo WhatsApp conhece essa correria.', cta: 'Chama no Direct', script: SCRIPT };
+
+  it('plans one frame per screen: headline + body, CTA only on the last screen', () => {
+    const result = planCreative(storyContent, context());
+    expect(result.frames).toEqual([
+      { headline: 'Quem agenda pelo WhatsApp conhece essa correria.', body: null, cta: null },
+      { headline: 'Com agendamento online, o cliente escolhe sozinho.', body: 'Tu só confirma o horário.', cta: null },
+      { headline: 'Hoje tu agenda como? Responde ao story.', body: null, cta: 'Chama no Direct' },
+    ]);
+    expect(result.overlay).toEqual(result.frames[0]);
+  });
+
+  it('a screen with an unsupported claim loses its text, never the sequence', () => {
+    const result = planCreative(
+      { ...storyContent, script: SCRIPT.replace('Tu só confirma o horário.', 'Hoje com 30% de desconto pra ti.') },
+      context(),
+    );
+    expect(result.frames).toHaveLength(3);
+    expect(result.frames[1].body).toBeNull();
+    expect(result.fallbacks).toContain('body_claim_removed');
+  });
+
+  it('fingerprint covers the screens; a legacy single-screen story keeps the old fingerprint', () => {
+    const sequence = creativeFingerprint(storyContent);
+    const edited = creativeFingerprint({ ...storyContent, script: SCRIPT.replace('correria', 'bagunça') });
+    expect(edited).not.toBe(sequence);
+    const legacy = { format: 'story', title: 'Pergunta solta?', cta: null, script: 'Pergunta solta? Responde ao story.' };
+    expect(creativeFingerprint(legacy)).toBe(creativeFingerprint({ ...legacy, script: null }));
+  });
+
+  it('the brief carries the frames and always draws the sequence', () => {
+    const result = validateBrief({ ...MODEL_BRIEF, text_overlay: 'none' }, planCreative(storyContent, context()), context());
+    expect(result.textOverlay.mode).toBe('headline_cta');
+    expect(result.frames).toHaveLength(3);
+    expect(result.frames?.[2].cta).toBe('Chama no Direct');
+  });
+
+  it('composes one final per screen over the same base image', async () => {
+    const generated = await sharp({ create: { width: 1008, height: 1792, channels: 3, background: '#334155' } }).jpeg().toBuffer();
+    const result = await composeCreative({
+      image: generated,
+      brief: validateBrief(MODEL_BRIEF, planCreative(storyContent, context()), context()),
+      logo: null,
+    });
+    expect(result.finals).toHaveLength(3);
+    expect(result.previews).toHaveLength(3);
+    for (const final of result.finals) {
+      const meta = await sharp(final).metadata();
+      expect([meta.width, meta.height, meta.format]).toEqual([1008, 1792, 'jpeg']);
+    }
+    // Same base, different overlay text per screen.
+    expect(result.finals[0].equals(result.finals[1])).toBe(false);
+    expect(result.finals[1].equals(result.finals[2])).toBe(false);
   });
 });

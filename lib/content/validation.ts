@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { readString, type FieldErrors } from '@/lib/auth/validation';
 import { CONTENT_LIMITS, REQUIRED_TEXT, type ContentFormat } from './constants';
 import { plannedDateError } from './review';
+import { parseStoryScreens, storyScreenProblem } from './story';
 import type { ContentDraftEdit } from './types';
 import { parseObjective } from './validate';
 
@@ -94,6 +95,15 @@ export function parseContentEditForm(formData: FormData, { format, pillars, serv
   else if (uses.includes('caption') && !caption) errors.caption = 'Informe a legenda.';
   if (script.length > L.script) errors.script = tooLong('Roteiro', L.script);
   else if (uses.includes('script') && !script) errors.script = format === 'story' ? 'Informe o texto do story.' : 'Informe o roteiro.';
+  else if (format === 'story' && script.includes('---')) {
+    // Editing a sequence: the 3 screens must stay valid (context, value,
+    // question + CTA). A legacy single-screen story (no separator) is kept.
+    const problem = storyScreenProblem(parseStoryScreens(script));
+    if (problem === 'count') errors.script = 'O story é uma sequência de 3 telas separadas por uma linha com ---.';
+    else if (problem === 'too_long') errors.script = 'Cada tela do story tem no máximo 3 linhas curtas.';
+    else if (problem === 'sticker') errors.script = 'Story não pode pedir enquete, caixa de pergunta ou adesivo: peça para responder ao story ou chamar no Direct.';
+    else if (problem === 'missing_cta') errors.script = 'A última tela do story precisa convidar a responder ao story ou chamar no Direct.';
+  }
 
   const cta = oneLine(readString(formData, 'cta'));
   if (cta.length > L.cta) errors.cta = tooLong('CTA', L.cta);

@@ -92,7 +92,7 @@ describe.skipIf(!configured)('Supabase: creatives (rows, Storage, review)', () =
   /** What the backend does when an image is ready: files under the row's path, then the row. */
   async function ready(creative: Creative, item: Pick<ContentItem, 'format' | 'title' | 'cta'>): Promise<Creative> {
     const paths = creativePaths({ organizationId: creative.organizationId, contentId: creative.contentId, version: creative.version, id: creative.id });
-    await uploadCreativeFiles(admin, paths, { final: jpeg, base: jpeg, preview: jpeg });
+    await uploadCreativeFiles(admin, paths, { base: jpeg, finals: [jpeg], previews: [jpeg] });
     return completeCreative(admin, creative, done(paths, creativeFingerprint(item)));
   }
 
@@ -516,7 +516,7 @@ describe.skipIf(!(appConfigured && secretKey))('App: creatives over HTTP', () =>
     expect(html).toContain('Gerando criativo…');
 
     const paths = creativePaths({ organizationId: orgA.id, contentId: item.id, version: 1, id: creative.id });
-    await uploadCreativeFiles(admin, paths, { final: jpeg, base: jpeg, preview: jpeg });
+    await uploadCreativeFiles(admin, paths, { base: jpeg, finals: [jpeg], previews: [jpeg] });
     await completeCreative(admin, creative, {
       storagePath: paths.final,
       baseStoragePath: paths.base,
@@ -555,7 +555,7 @@ describe.skipIf(!(appConfigured && secretKey))('App: creatives over HTTP', () =>
     const item = await draft(b.client, orgB);
     const creative = await insertGeneratingCreative(admin, { organizationId: orgB.id, contentId: item.id, preset: 'feed_portrait', createdBy: b.user.id });
     const paths = creativePaths({ organizationId: orgB.id, contentId: item.id, version: 1, id: creative.id });
-    await uploadCreativeFiles(admin, paths, { final: jpeg, base: jpeg, preview: jpeg });
+    await uploadCreativeFiles(admin, paths, { base: jpeg, finals: [jpeg], previews: [jpeg] });
     await completeCreative(admin, creative, {
       storagePath: paths.final,
       baseStoragePath: paths.base,

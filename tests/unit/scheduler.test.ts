@@ -219,6 +219,7 @@ function publication(overrides: Partial<Publication> = {}): Publication {
     completedAt: null,
     containerId: null,
     mediaId: null,
+    frameMediaIds: [],
     permalink: null,
     accountName: null,
     externalAccountId: null,
@@ -366,6 +367,10 @@ function world(fakeAdapter: Partial<PublishingAdapter>, setup: Partial<World> = 
       saveContainer: async (p, containerId) => {
         if (!held(p.id, p.lockToken)) throw new PublishingError('content_changed');
         write(p.id, { containerId });
+      },
+      saveFrameProgress: async (p, progress) => {
+        if (!held(p.id, p.lockToken)) throw new PublishingError('content_changed');
+        write(p.id, { frameMediaIds: progress.frameMediaIds, permalink: progress.permalink, containerId: null });
       },
       complete: async (p, done) => {
         if (!held(p.id, p.lockToken)) throw new Error('not held');

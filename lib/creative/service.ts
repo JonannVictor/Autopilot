@@ -22,7 +22,7 @@ import type { LogoResult } from './logo';
 import { BRIEF_SYSTEM_PROMPT, buildBriefUserMessage, buildImagePrompt, type BriefContent } from './prompt';
 import type { CompletedCreative } from './repository';
 import { briefModelOutputSchema } from './schema';
-import { creativePaths, type CreativePaths } from './storage';
+import { creativeFilePaths, creativePaths, type CreativeFiles, type CreativePaths } from './storage';
 import { BRIEF_VERSION, type Creative, type CreativeBrief, type CreativePlan, type CreativeQuality } from './types';
 import { validateBrief } from './validation';
 
@@ -52,7 +52,7 @@ export type CreativeDeps = {
     fail(creativeId: string, failure: { errorCode: string; costUsd: number | null; durationMs: number; prompt: string | null; brief: CreativeBrief | null; fallbacks: string[] }): Promise<void>;
   };
   files: {
-    upload(paths: CreativePaths, files: { final: Buffer; base: Buffer; preview: Buffer }): Promise<void>;
+    upload(paths: CreativePaths, files: CreativeFiles): Promise<void>;
     download(path: string): Promise<Buffer>;
     remove(paths: string[]): Promise<void>;
   };
@@ -70,7 +70,8 @@ type Stage = 'brief' | 'image' | 'compose' | 'storage';
 /** The brief of a recomposition: same visual decisions, the content's current text and the Brand Brain's current logo. */
 export function recomposedBrief(source: CreativeBrief, plan: CreativePlan, from: { id: string; version: number }): CreativeBrief {
   let mode = source.textOverlay.mode;
-  if (!plan.overlay.headline) mode = 'none';
+  if (plan.frames.length > 1) mode = plan.frames[plan.frames.length - 1].cta ? 'headline_cta' : 'headline';
+  else if (!plan.overlay.headline) mode = 'none';
   else if (mode === 'none') mode = 'headline';
   else if (mode === 'headline_cta' && !plan.overlay.cta) mode = 'headline';
   return {
@@ -79,8 +80,9 @@ export function recomposedBrief(source: CreativeBrief, plan: CreativePlan, from:
       ...source.textOverlay,
       mode,
       headline: mode === 'none' ? null : plan.overlay.headline,
-      cta: mode === 'headline_cta' ? plan.overlay.cta : null,
+      cta: mode === 'headline_cta' ? plan.frames[plan.frames.length - 1].cta : null,
     },
+    frames: plan.frames.length > 1 && mode !== 'none' ? plan.frames : undefined,
     logoUsage: plan.logoUrl ? 'corner' : 'none',
     logoSource: plan.logoUrl,
     warnings: [],
@@ -197,7 +199,7 @@ export async function runCreativeJob(job: CreativeJob, deps: CreativeDeps): Prom
     const errorCode = signal.aborted && !(error instanceof CreativeError) ? 'timeout' : creativeErrorCode(error, stage);
     if (errorCode === 'unexpected' || errorCode.endsWith('_failed')) console.error(`[creative] ${stage} failed`, error);
     log('failed', { stage, errorCode });
-    if (uploaded) await deps.files.remove([paths.final, paths.base, paths.preview]).catch(() => undefined);
+    if (uploaded) await deps.files.remove(creativeFilePaths(paths, plan.frames.length)).catch(() => undefined);
     try {
       await deps.store.fail(creative.id, { errorCode, costUsd, durationMs: now() - started, prompt, brief, fallbacks: [...new Set(fallbacks)] });
     } catch (failError) {

@@ -11,7 +11,12 @@ import type { ContentHistoryEntry, ContentSlot } from './types';
 
 const L = CONTENT_LIMITS;
 
-// Stories are single-screen: the Creative Engine makes one image per content item and the Instagram API cannot publish stickers (Meta: "Publishing stickers (i.e., link, poll, location) is not supported"), so a story script must never ask for a poll, question box, quiz, countdown or link sticker.
+// Stories are a sequence of 3 informative screens (context/hook, value,
+// specific question + CTA): the Creative Engine renders one frame per screen
+// over the same base image and publishing posts them in order. The Instagram
+// API cannot publish stickers (Meta: "Publishing stickers (i.e., link, poll,
+// location) is not supported"), so a screen must never ask for a poll,
+// question box, quiz, countdown or link sticker.
 export const CONTENT_SYSTEM_PROMPT = `Você é redator de social media de pequenas e médias empresas brasileiras. Você escreve os conteúdos de Instagram de uma empresa seguindo a estratégia de conteúdo ativa dela. Responda somente no formato JSON pedido, em português do Brasil.
 
 Você recebe:
@@ -34,9 +39,9 @@ Campos de cada conteúdo:
 - objective: um destes valores: ${CONTENT_OBJECTIVES.join(', ')} (reach = alcance, engagement = engajamento, authority = autoridade, conversion = conversão, relationship = relacionamento). Escolha o que o conteúdo faz pelo objetivo da estratégia.
 - service: o nome exato de um serviço da lista "services" quando o conteúdo fala dele; "" quando não fala de nenhum. "suggestedService" é uma sugestão, use só se fizer sentido.
 - concept: a ideia do conteúdo em 1 ou 2 frases e por que ela serve ao pilar (máx. ${L.concept} caracteres).
-- title: o título ou gancho (máx. ${L.title} caracteres). Post: a chamada principal da arte. Story: a frase do story (tela única). Reel: o gancho dos primeiros 3 segundos.
+- title: o título ou gancho (máx. ${L.title} caracteres). Post: a chamada principal da arte. Story: o gancho da primeira tela da sequência. Reel: o gancho dos primeiros 3 segundos.
 - caption: a legenda (máx. ${L.caption} caracteres). Post: legenda completa, em parágrafos curtos, até 5 hashtags no fim. Reel: legenda curta. Story: "".
-- script: Post: "". Story: uma única tela: escreva o texto do story em 1 a 3 linhas curtas (frase principal + até 2 linhas de apoio), sem "Tela N:" e sem enquete, caixa de pergunta, teste, contagem regressiva ou adesivo de link; para engajamento ou relacionamento, peça para responder ao story ou chamar no Direct. Reel: roteiro de 15 a 45 segundos, uma cena por linha, no formato "Cena 1 (0-3s): ... | Fala: ... | Texto na tela: ..." (máx. ${L.script} caracteres).
+- script: Post: "". Story: uma sequência de EXATAMENTE 3 telas informativas, separadas por uma linha contendo só "---". Cada tela tem de 1 a 3 linhas curtas e precisa fazer sentido sozinha, sem depender de adesivo. Tela 1: o contexto ou a dor (a situação que o público reconhece, sem pergunta genérica solta). Tela 2: a informação de valor (a explicação, dica ou critério concreto que a pessoa aprende ali). Tela 3: uma pergunta específica sobre o tema da tela 2 + o convite para responder ao story ou chamar no Direct. Nunca escreva "Tela N:" nem peça enquete, caixa de pergunta, teste, contagem regressiva ou adesivo de link. Exemplo de estrutura (não copie o texto): "Antes de desenvolver um sistema, uma pergunta muda tudo:\n---\nEle é pra tua operação interna ou pros teus clientes usarem? A resposta define as telas, as permissões e até o custo do projeto.\n---\nTu já parou pra pensar nisso no teu negócio? Responde aqui ou chama no Direct."  Reel: roteiro de 15 a 45 segundos, uma cena por linha, no formato "Cena 1 (0-3s): ... | Fala: ... | Texto na tela: ..." (máx. ${L.script} caracteres).
 - cta: a chamada para ação, coerente com o objetivo (máx. ${L.cta} caracteres); "" quando não fizer sentido.
 - visualBrief: direção visual curta para quem vai produzir a arte ou o vídeo (máx. ${L.visualBrief} caracteres), sem texto de marketing novo.
 

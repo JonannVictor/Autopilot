@@ -32,7 +32,7 @@ type Client = SupabaseClient<Database>;
 const ACCOUNT_COLUMNS =
   'id, organization_id, platform, external_account_id, account_name, account_type, status, permissions, connected_at, connected_by, expires_at, last_verified_at, last_error_code, last_error_message, token_refreshed_at, token_refresh_attempted_at, token_refresh_failures, updated_at';
 const PUBLICATION_COLUMNS =
-  'id, organization_id, content_id, creative_id, social_account_id, platform, format, status, scheduled_for, next_retry_at, started_at, completed_at, container_id, media_id, permalink, account_name, external_account_id, attempts, last_error_code, last_error_message, locked_at, lock_token, requested_by, created_at, updated_at';
+  'id, organization_id, content_id, creative_id, social_account_id, platform, format, status, scheduled_for, next_retry_at, started_at, completed_at, container_id, media_id, frame_media_ids, permalink, account_name, external_account_id, attempts, last_error_code, last_error_message, locked_at, lock_token, requested_by, created_at, updated_at';
 
 type AccountRow = Omit<Tables<'social_accounts'>, 'created_at'>;
 type PublicationRow = Tables<'publications'>;
@@ -76,6 +76,7 @@ export function toPublication(row: PublicationRow): Publication {
     completedAt: row.completed_at,
     containerId: row.container_id,
     mediaId: row.media_id,
+    frameMediaIds: row.frame_media_ids ?? [],
     permalink: row.permalink,
     accountName: row.account_name,
     externalAccountId: row.external_account_id,
@@ -352,10 +353,31 @@ export async function savePublicationContainer(admin: Client, publication: HeldP
   if (!data) throw new PublishingError('content_changed');
 }
 
+/** Progress of a story sequence: frames already out (a retry skips them). */
+export async function savePublicationFrameProgress(
+  admin: Client,
+  publication: HeldPublication,
+  progress: { frameMediaIds: string[]; permalink: string | null },
+): Promise<void> {
+  const { data, error } = await heldBy(
+    admin.from('publications').update({
+      frame_media_ids: progress.frameMediaIds,
+      permalink: progress.permalink,
+      container_id: null,
+      locked_at: new Date().toISOString(),
+    }),
+    publication,
+  )
+    .select('id')
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new PublishingError('content_changed');
+}
+
 export async function completePublication(
   admin: Client,
   publication: HeldPublication,
-  done: { containerId: string; mediaId: string | null; permalink: string | null; accountName: string; externalAccountId: string },
+  done: { containerId: string; mediaId: string | null; frameMediaIds?: string[]; permalink: string | null; accountName: string; externalAccountId: string },
   now = new Date(),
 ): Promise<Publication> {
   const { data, error } = await heldBy(
@@ -363,6 +385,7 @@ export async function completePublication(
       status: 'published',
       container_id: done.containerId,
       media_id: done.mediaId,
+      frame_media_ids: done.frameMediaIds ?? [],
       permalink: done.permalink,
       account_name: done.accountName,
       external_account_id: done.externalAccountId,

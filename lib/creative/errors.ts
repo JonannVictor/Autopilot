@@ -75,6 +75,9 @@ export const FALLBACK_LABELS: Record<string, string> = {
   cta_too_long: 'CTA longo demais para a arte: aplicado só o título.',
   headline_emoji_removed: 'Emojis do título não são desenhados na arte.',
   cta_emoji_removed: 'Emojis do CTA não são desenhados na arte.',
+  body_too_long: 'Texto de apoio de uma tela do story longo demais para a arte: tela só com o título.',
+  body_claim_removed: 'O texto de apoio de uma tela do story tem uma afirmação que o Brand Brain não confirma: não foi aplicado na arte.',
+  body_emoji_removed: 'Emojis do texto de apoio do story não são desenhados na arte.',
 };
 
 export function fallbackLabel(code: string): string {

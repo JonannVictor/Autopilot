@@ -26,6 +26,7 @@ import { archivePublishedContentAction, unarchivePublishedContentAction } from '
 import { useActionState } from 'react';
 import { FormAlert } from '@/components/auth/form-parts';
 import { initialFormState, type FormState } from '@/lib/auth/form-state';
+import { parseStoryScreens, STORY_SCREEN_ROLES } from '@/lib/content/story';
 import { formatPlannedDate, SCRIPT_LABELS, STATUS_LABELS } from './labels';
 import { ContentHistory, ReopenButton } from './review-actions';
 
@@ -168,12 +169,23 @@ export function ContentCard(props: ContentCardProps) {
                     <p>{item.topic}</p>
                   </div>
                 )}
-                {item.script && (
-                  <div className="content-text">
-                    <div className="label">{SCRIPT_LABELS[format as ContentFormat] ?? 'Roteiro'}</div>
-                    <p className="pre">{item.script}</p>
-                  </div>
-                )}
+                {item.script &&
+                  (format === 'story' && parseStoryScreens(item.script).length > 1 ? (
+                    // Story sequence: each screen with its role, in publish order.
+                    parseStoryScreens(item.script).map((screen, index) => (
+                      <div className="content-text" key={index}>
+                        <div className="label">
+                          Tela {index + 1} · {STORY_SCREEN_ROLES[index] ?? 'Story'}
+                        </div>
+                        <p className="pre">{screen}</p>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="content-text">
+                      <div className="label">{SCRIPT_LABELS[format as ContentFormat] ?? 'Roteiro'}</div>
+                      <p className="pre">{item.script}</p>
+                    </div>
+                  ))}
                 {item.caption && (
                   <div className="content-text">
                     <div className="label">Legenda</div>

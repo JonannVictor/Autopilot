@@ -1195,6 +1195,7 @@ export type Database = {
           creative_id: string
           external_account_id: string | null
           format: string
+          frame_media_ids: string[]
           id: string
           last_error_code: string | null
           last_error_message: string | null
@@ -1222,6 +1223,7 @@ export type Database = {
           creative_id: string
           external_account_id?: string | null
           format: string
+          frame_media_ids?: string[]
           id?: string
           last_error_code?: string | null
           last_error_message?: string | null
@@ -1249,6 +1251,7 @@ export type Database = {
           creative_id?: string
           external_account_id?: string | null
           format?: string
+          frame_media_ids?: string[]
           id?: string
           last_error_code?: string | null
           last_error_message?: string | null
@@ -1706,6 +1709,7 @@ export type Database = {
           creative_id: string
           external_account_id: string | null
           format: string
+          frame_media_ids: string[]
           id: string
           last_error_code: string | null
           last_error_message: string | null
@@ -1751,6 +1755,7 @@ export type Database = {
           creative_id: string
           external_account_id: string | null
           format: string
+          frame_media_ids: string[]
           id: string
           last_error_code: string | null
           last_error_message: string | null
