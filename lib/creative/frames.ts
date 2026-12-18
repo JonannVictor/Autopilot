@@ -9,6 +9,15 @@ export function framePathOf(finalPath: string, index: number): string {
   return index === 0 ? finalPath : finalPath.replace(/\.jpg$/, `-f${index + 1}.jpg`);
 }
 
+/**
+ * Path of the base image of frame `index`, derived from the version's base
+ * path ("…-base.jpg", "…-base-f2.jpg", "…-base-f3.jpg"): a story sequence
+ * stores one base per screen, like the finals.
+ */
+export function baseFramePathOf(basePath: string, index: number): string {
+  return index === 0 ? basePath : basePath.replace(/-base\.jpg$/, `-base-f${index + 1}.jpg`);
+}
+
 /** Frame count of a creative brief (absent frames: the single legacy frame). */
 export function briefFrameCount(brief: { frames?: unknown[] } | null | undefined): number {
   const count = brief?.frames?.length ?? 1;

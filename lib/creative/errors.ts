@@ -78,6 +78,7 @@ export const FALLBACK_LABELS: Record<string, string> = {
   body_too_long: 'Texto de apoio de uma tela do story longo demais para a arte: tela só com o título.',
   body_claim_removed: 'O texto de apoio de uma tela do story tem uma afirmação que o Brand Brain não confirma: não foi aplicado na arte.',
   body_emoji_removed: 'Emojis do texto de apoio do story não são desenhados na arte.',
+  frame_image_reused: 'A imagem de uma tela do story não foi gerada: essa tela reutiliza a imagem de outra tela da sequência.',
 };
 
 export function fallbackLabel(code: string): string {

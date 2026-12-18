@@ -1,8 +1,9 @@
-// Composition: base image (generated without text or logo) → final creative.
+// Composition: base images (generated without text or logo) → final creative.
 //
-//  1. base: the generated image normalized to the preset size, sRGB JPEG —
+//  1. bases: the generated images normalized to the preset size, sRGB JPEG —
 //     stored as is, so text and logo can be applied again later without a
-//     new (paid) generation;
+//     new (paid) generation. A story sequence has one base per screen
+//     (different scene each); everything else has one.
 //  2. text: the EXACT overlay text of the brief (copied from the content),
 //     drawn by next/og (Satori + Resvg) with the bundled DM Sans font into a
 //     transparent layer over the text zone of the preset;
@@ -160,7 +161,8 @@ export type ComposedCreative = {
   /** One final image per frame (1, or the screens of a story sequence), in order. */
   finals: Buffer[];
   previews: Buffer[];
-  base: Buffer;
+  /** One normalized base image per frame, in order (the sequence scenes). */
+  bases: Buffer[];
   width: number;
   height: number;
   /** Size of the first final (the file content_creatives.byte_size records). */
@@ -168,31 +170,34 @@ export type ComposedCreative = {
 };
 
 /**
- * Builds the files of a version. `image` is the generated image (any format
- * sharp reads); `logo` is the organization's logo file, or null.
+ * Builds the files of a version. `images` are the generated images, one per
+ * frame in order (any format sharp reads; a single image is reused for every
+ * frame, as recompositions of older sequences do); `logo` is the
+ * organization's logo file, or null.
  */
-export async function composeCreative({ image, brief, logo }: { image: Buffer; brief: CreativeBrief; logo: Buffer | null }): Promise<ComposedCreative> {
+export async function composeCreative({ images, brief, logo }: { images: Buffer[]; brief: CreativeBrief; logo: Buffer | null }): Promise<ComposedCreative> {
   const { width, height } = CREATIVE_PRESETS[brief.preset];
 
-  const base = await sharp(image)
-    .rotate()
-    .resize(width, height, { fit: 'cover', position: 'attention' })
-    .toColourspace('srgb')
-    .jpeg({ quality: 92 })
-    .toBuffer();
-
-  // One base image, one overlay per frame: a story sequence keeps the same
-  // scene across its screens, only the text changes. A single informative
-  // screen carries its one frame (headline + body) the same way.
+  // One overlay per frame: a story sequence has one scene (base image) and
+  // one text per screen; a single informative screen carries its one frame
+  // (headline + body) the same way.
   const frames: OverlayText[] =
     brief.frames && brief.frames.length > 0
       ? brief.frames
       : [{ headline: brief.textOverlay.headline, body: null, cta: brief.textOverlay.cta }];
   const logoLayer = logo && brief.logoUsage === 'corner' ? await placeLogo(logo, brief) : null;
 
+  const bases: Buffer[] = [];
   const finals: Buffer[] = [];
   const previews: Buffer[] = [];
-  for (const frame of frames) {
+  for (const [index, frame] of frames.entries()) {
+    const base = await sharp(images[index] ?? images[0])
+      .rotate()
+      .resize(width, height, { fit: 'cover', position: 'attention' })
+      .toColourspace('srgb')
+      .jpeg({ quality: 92 })
+      .toBuffer();
+    bases.push(base);
     const layers: OverlayOptions[] = [];
     if (brief.textOverlay.mode !== 'none' && frame.headline) layers.push({ input: await renderOverlay(brief, frame), left: 0, top: 0 });
     if (logoLayer) layers.push(logoLayer);
@@ -206,5 +211,5 @@ export async function composeCreative({ image, brief, logo }: { image: Buffer; b
     previews.push(await sharp(final).resize({ width: PREVIEW_WIDTH }).jpeg({ quality: 80 }).toBuffer());
   }
 
-  return { finals, previews, base, width, height, byteSize: finals[0].length };
+  return { finals, previews, bases, width, height, byteSize: finals[0].length };
 }

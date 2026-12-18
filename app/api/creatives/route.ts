@@ -7,8 +7,9 @@
 // Body: {"contentId": "<uuid>", "quality"?: "standard" | "high",
 //        "sourceCreativeId"?: "<uuid>"}
 //  - quality "standard": fast model; "high": the higher-quality model;
-//  - sourceCreativeId: recompose that version's base image with the content's
-//    current text and logo (no new image generation, no image cost).
+//  - sourceCreativeId: recompose that version with the content's current text
+//    and logo. A single frame reuses its base image (no new image generation,
+//    no image cost); a story sequence generates a new image per screen.
 //
 // Order of checks: same origin → session → organization → role → body →
 // the content of THIS organization (read as the user: RLS) → format →
@@ -104,7 +105,11 @@ export async function POST(request: NextRequest) {
   const admin = createAdminClient();
   if (!admin) return fail('not_configured');
   const deps = getCreativeDeps(admin);
-  if (!source && (deps.ai.plan(BRIEF_ROUTE).candidates.length === 0 || !getImageService().plan(quality))) return fail('not_configured');
+  // A new image needs the image service (and, for a fresh brief, the text
+  // model). Recomposing a story sequence generates one image per screen.
+  const generatesImages = !source || plan.frames.length > 1;
+  if (generatesImages && !getImageService().plan(quality)) return fail('not_configured');
+  if (!source && deps.ai.plan(BRIEF_ROUTE).candidates.length === 0) return fail('not_configured');
 
   const release = creativeLimiter.acquire(organizationId);
   if (!release) return fail('busy');

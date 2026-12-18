@@ -4,6 +4,7 @@ import { CheckCircle2, Plus, Trash2 } from 'lucide-react';
 import { startTransition, useActionState, useState, type FormEvent } from 'react';
 import { discardStrategyDraftAction, saveStrategyDraftAction } from '@/app/(app)/strategy/actions';
 import { Field, FormAlert } from '@/components/auth/form-parts';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { initialFormState, type FormState } from '@/lib/auth/form-state';
 import { STRATEGY_LIMITS } from '@/lib/strategy/constants';
 import { STRATEGY_FORMATS, type ContentStrategy } from '@/lib/strategy/types';
@@ -69,6 +70,7 @@ function DraftFields({
     })),
   );
   const [nextKey, setNextKey] = useState(draft.pillars.length);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const errors = state.fieldErrors ?? {};
   const total = pillars.reduce((sum, pillar) => sum + (Number(pillar.percentage) || 0), 0);
 
@@ -293,15 +295,7 @@ function DraftFields({
           )}
         </div>
         <div className="save-actions">
-          <button
-            type="submit"
-            form={DISCARD_FORM_ID}
-            className="btn ghost danger"
-            disabled={pending}
-            onClick={(event) => {
-              if (!window.confirm('Descartar este rascunho? Ele fica apenas no histórico.')) event.preventDefault();
-            }}
-          >
+          <button type="button" className="btn ghost danger" disabled={pending} onClick={() => setConfirmingDiscard(true)}>
             Descartar
           </button>
           <button type="submit" form={DRAFT_FORM_ID} name="intent" value="save" className="btn" disabled={pending}>
@@ -312,6 +306,19 @@ function DraftFields({
           </button>
         </div>
       </div>
+      <ConfirmDialog
+        open={confirmingDiscard}
+        title="Descartar este rascunho?"
+        message="Ele fica apenas no histórico."
+        confirmLabel="Descartar"
+        tone="danger"
+        pending={pending}
+        onCancel={() => setConfirmingDiscard(false)}
+        onConfirm={() => {
+          setConfirmingDiscard(false);
+          (document.getElementById(DISCARD_FORM_ID) as HTMLFormElement | null)?.requestSubmit();
+        }}
+      />
     </div>
   );
 }

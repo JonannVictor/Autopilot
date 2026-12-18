@@ -9,6 +9,7 @@ import {
   updateServiceAction,
 } from '@/app/(app)/brand/actions';
 import { Field, FormAlert } from '@/components/auth/form-parts';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { initialFormState, type FormState } from '@/lib/auth/form-state';
 import { BRAND_LIMITS } from '@/lib/brand/limits';
 import type { Service } from '@/lib/brand/types';
@@ -222,21 +223,43 @@ function ServiceStatusButton({ service }: { service: Service }) {
 
 function ServiceDeleteButton({ service }: { service: Service }) {
   const [state, dispatch, pending] = useActionState(deleteServiceAction, initialFormState);
+  const [confirming, setConfirming] = useState(false);
+  const form = useRef<HTMLFormElement | null>(null);
+  const confirmed = useRef(false);
   return (
-    <form
-      id={`service-delete-${service.id}`}
-      action={dispatch}
-      onSubmit={(event) => {
-        if (!window.confirm(`Excluir o serviço "${service.name}"? Esta ação não pode ser desfeita.`)) {
-          event.preventDefault();
-        }
-      }}
-    >
-      <input type="hidden" name="id" value={service.id} />
-      <button className="btn small danger" disabled={pending}>
-        <Trash2 size={14} aria-hidden /> {pending ? 'Excluindo…' : 'Excluir'}
-      </button>
-      {state.error && <span className="field-error">{state.error}</span>}
-    </form>
+    <>
+      <form
+        id={`service-delete-${service.id}`}
+        ref={form}
+        action={dispatch}
+        onSubmit={(event) => {
+          if (!confirmed.current) {
+            event.preventDefault();
+            setConfirming(true);
+          }
+          confirmed.current = false;
+        }}
+      >
+        <input type="hidden" name="id" value={service.id} />
+        <button className="btn small danger" disabled={pending}>
+          <Trash2 size={14} aria-hidden /> {pending ? 'Excluindo…' : 'Excluir'}
+        </button>
+        {state.error && <span className="field-error">{state.error}</span>}
+      </form>
+      <ConfirmDialog
+        open={confirming}
+        title={`Excluir o serviço "${service.name}"?`}
+        message="Esta ação não pode ser desfeita."
+        confirmLabel="Excluir"
+        tone="danger"
+        pending={pending}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false);
+          confirmed.current = true;
+          form.current?.requestSubmit();
+        }}
+      />
+    </>
   );
 }

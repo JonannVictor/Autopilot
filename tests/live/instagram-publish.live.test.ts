@@ -136,7 +136,7 @@ describe.skipIf(!enabled)('LIVE: real Instagram publication (one post)', () => {
     const jpeg = await sharp(Buffer.from(svg)).jpeg({ quality: 88 }).toBuffer();
     const generating = await insertGeneratingCreative(admin, { organizationId: org.id, contentId: item.id, preset: 'feed_portrait', createdBy: a.user.id });
     const paths = creativePaths({ organizationId: org.id, contentId: item.id, version: generating.version, id: generating.id });
-    await uploadCreativeFiles(admin, paths, { base: jpeg, finals: [jpeg], previews: [jpeg] });
+    await uploadCreativeFiles(admin, paths, { bases: [jpeg], finals: [jpeg], previews: [jpeg] });
     const completed = await completeCreative(admin, generating, {
       storagePath: paths.final,
       baseStoragePath: paths.base,

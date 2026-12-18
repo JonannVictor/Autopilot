@@ -7,6 +7,8 @@
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { deleteAccount } from '@/lib/account/deletion';
@@ -21,6 +23,8 @@ import type { ImageProvider, ImageRequest } from '@/lib/ai/image/types';
 import type { AIService } from '@/lib/ai/service';
 import { buildBrandContext, type BrandContextSource } from '@/lib/brand/context';
 import { EMPTY_BRAND_PROFILE } from '@/lib/brand/repository';
+import { FrameCarousel, frameIndexAt, swipeDirection } from '@/components/creative/frame-carousel';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { composeCreative, headlineSize, readableOn } from '@/lib/creative/compose';
 import { creativeErrorCode, CreativeError, creativeErrorMessage } from '@/lib/creative/errors';
 import { loadLogo } from '@/lib/creative/logo';
@@ -76,6 +80,7 @@ const MODEL_BRIEF: BriefModelOutput = {
   typography_guidance: 'Título em destaque, alto contraste.',
   logo_usage: 'corner',
   negative_constraints: ['cluttered background', 'price tag of 50%'],
+  frames: [],
 };
 
 const plan = (overrides: Partial<typeof POST> = {}, profile: Partial<BrandContextSource['profile']> = {}) => planCreative({ ...POST, ...overrides }, context(profile));
@@ -506,7 +511,7 @@ function fakeAI(output: BriefModelOutput | Error = MODEL_BRIEF): AIService & { c
   return service as unknown as AIService & { calls: number };
 }
 
-const COMPOSED = { finals: [Buffer.from('final')], base: Buffer.from('base'), previews: [Buffer.from('preview')], width: 1024, height: 1280, byteSize: 5 };
+const COMPOSED = { finals: [Buffer.from('final')], bases: [Buffer.from('base')], previews: [Buffer.from('preview')], width: 1024, height: 1280, byteSize: 5 };
 
 function deps(overrides: Partial<CreativeDeps> = {}) {
   const store = { complete: vi.fn(async () => undefined), fail: vi.fn(async () => undefined) };
@@ -544,7 +549,7 @@ describe('creative pipeline', () => {
     expect(paths.base).toBe(`org-1/content-1/v2-${JOB.creative.id}-base.jpg`);
     expect(previewPathOf(paths.final)).toBe(paths.preview);
     expect(files.upload).toHaveBeenCalledWith(paths, COMPOSED);
-    expect(d.compose).toHaveBeenCalledWith(expect.objectContaining({ image: PNG_1PX, logo: Buffer.from('logo') }));
+    expect(d.compose).toHaveBeenCalledWith(expect.objectContaining({ images: [PNG_1PX], logo: Buffer.from('logo') }));
     const [creativeArg, done] = store.complete.mock.calls[0] as unknown as [unknown, Record<string, unknown>];
     expect(creativeArg).toEqual(JOB.creative);
     expect(done).toMatchObject({
@@ -776,24 +781,24 @@ describe('composition', () => {
   it('produces an sRGB JPEG at the preset size, a JPEG base and a small preview, with text and a real logo', async () => {
     const generated = await solid(1024, 1280, '#3b82f6');
     const logo = await solid(400, 160, '#111111', 'png', true);
-    const result = await composeCreative({ image: generated, brief: brief(), logo });
+    const result = await composeCreative({ images: [generated], brief: brief(), logo });
 
     const final = await sharp(result.finals[0]).metadata();
     expect(final).toMatchObject({ format: 'jpeg', width: 1024, height: 1280, space: 'srgb' });
     expect(final.icc).toBeDefined();
     expect(result.byteSize).toBe(result.finals[0].length);
-    expect(await sharp(result.base).metadata()).toMatchObject({ format: 'jpeg', width: 1024, height: 1280 });
+    expect(await sharp(result.bases[0]).metadata()).toMatchObject({ format: 'jpeg', width: 1024, height: 1280 });
     expect(await sharp(result.previews[0]).metadata()).toMatchObject({ format: 'jpeg', width: 540 });
 
     // Text and logo changed the image: the final is not the base.
-    const [baseStats, finalStats] = await Promise.all([sharp(result.base).stats(), sharp(result.finals[0]).stats()]);
+    const [baseStats, finalStats] = await Promise.all([sharp(result.bases[0]).stats(), sharp(result.finals[0]).stats()]);
     expect(Math.abs(baseStats.channels[2].mean - finalStats.channels[2].mean)).toBeGreaterThan(1);
   }, 30_000);
 
   it('resizes any generated size to the preset (story) and works without text or logo', async () => {
     const generated = await solid(900, 1600, '#10b981', 'png');
     const storyPlan = planCreative({ format: 'story', title: 'x'.repeat(95), cta: null }, context({ logoUrl: null }));
-    const result = await composeCreative({ image: generated, brief: validateBrief(MODEL_BRIEF, storyPlan, context()), logo: null });
+    const result = await composeCreative({ images: [generated], brief: validateBrief(MODEL_BRIEF, storyPlan, context()), logo: null });
     expect(await sharp(result.finals[0]).metadata()).toMatchObject({ format: 'jpeg', width: 1008, height: 1792 });
   }, 30_000);
 
@@ -986,20 +991,26 @@ describe('story sequence creative', () => {
     expect(result.frames?.[2].cta).toBe('Chama no Direct');
   });
 
-  it('composes one final per screen over the same base image', async () => {
-    const generated = await sharp({ create: { width: 1008, height: 1792, channels: 3, background: '#334155' } }).jpeg().toBuffer();
+  it('composes one final per screen, each over its own base image', async () => {
+    const scenes = ['#334155', '#7c2d12', '#14532d'];
+    const generated = await Promise.all(
+      scenes.map((background) => sharp({ create: { width: 1008, height: 1792, channels: 3, background } }).jpeg().toBuffer()),
+    );
     const result = await composeCreative({
-      image: generated,
+      images: generated,
       brief: validateBrief(MODEL_BRIEF, planCreative(storyContent, context()), context()),
       logo: null,
     });
     expect(result.finals).toHaveLength(3);
     expect(result.previews).toHaveLength(3);
+    expect(result.bases).toHaveLength(3);
     for (const final of result.finals) {
       const meta = await sharp(final).metadata();
       expect([meta.width, meta.height, meta.format]).toEqual([1008, 1792, 'jpeg']);
     }
-    // Same base, different overlay text per screen.
+    // Different scene and different overlay text per screen.
+    expect(result.bases[0].equals(result.bases[1])).toBe(false);
+    expect(result.bases[1].equals(result.bases[2])).toBe(false);
     expect(result.finals[0].equals(result.finals[1])).toBe(false);
     expect(result.finals[1].equals(result.finals[2])).toBe(false);
   });
@@ -1039,12 +1050,13 @@ describe('single informative story creative', () => {
   it('composes one final with headline and body over the base image', async () => {
     const generated = await sharp({ create: { width: 1008, height: 1792, channels: 3, background: '#334155' } }).jpeg().toBuffer();
     const result = await composeCreative({
-      image: generated,
+      images: [generated],
       brief: validateBrief(MODEL_BRIEF, planCreative(storyContent, context()), context()),
       logo: null,
     });
     expect(result.finals).toHaveLength(1);
     expect(result.previews).toHaveLength(1);
+    expect(result.bases).toHaveLength(1);
   });
 });
 
@@ -1075,10 +1087,268 @@ describe('recompose after content regeneration (1 screen → 3 screens)', () => 
       'Hoje tu agenda como? Responde ao story.',
     ]);
     expect(brief.frames?.[2].cta).toBe('Chama no Direct');
+    // The old brief had one shared scene: each screen derives its scene from it.
+    expect(brief.frameScenes).toHaveLength(3);
+    expect(brief.frameScenes?.[0].subject).toBe(sourceBrief.subject);
 
     const generated = await sharp({ create: { width: 1008, height: 1792, channels: 3, background: '#334155' } }).jpeg().toBuffer();
-    const result = await composeCreative({ image: generated, brief, logo: null });
+    const result = await composeCreative({ images: [generated, generated, generated], brief, logo: null });
     expect(result.finals).toHaveLength(3);
     expect(result.previews).toHaveLength(3);
+    expect(result.bases).toHaveLength(3);
+  });
+});
+
+// -----------------------------------------------------------------------------
+// One generated image per story screen (different scene each)
+// -----------------------------------------------------------------------------
+
+describe('story sequence: one image per screen', () => {
+  const SCRIPT =
+    'Quem agenda pelo WhatsApp conhece essa correria.\n---\nCom agendamento online, o cliente escolhe sozinho.\nTu só confirma o horário.\n---\nHoje tu agenda como? Responde ao story.';
+  const storyContent = { format: 'story', title: 'Quem agenda pelo WhatsApp conhece essa correria.', cta: 'Chama no Direct', script: SCRIPT };
+  const SCENES = [
+    { visual_concept: 'A smartphone buzzing with messages on a busy desk.', subject: 'A smartphone beside a paper agenda.', environment: 'Small salon reception, morning rush.', composition: 'Phone in the lower half, calm upper area.' },
+    { visual_concept: 'A client calmly picking a time slot.', subject: 'Hands holding a smartphone with blank calendar blocks.', environment: 'Bright, tidy salon interior.', composition: 'Hands centered low, calm upper area.' },
+    { visual_concept: 'An inviting empty salon chair waiting.', subject: 'A single salon chair with soft light.', environment: 'Warm minimal salon at golden hour.', composition: 'Chair in the lower third, calm upper area.' },
+  ];
+  const sequenceBrief = (output: Partial<BriefModelOutput> = {}) =>
+    validateBrief({ ...MODEL_BRIEF, frames: SCENES, ...output }, planCreative(storyContent, context()), context());
+  const sequenceJob = (): CreativeJob => ({
+    ...JOB,
+    plan: planCreative(storyContent, context()),
+    content: { ...JOB.content, format: 'story', title: storyContent.title, script: SCRIPT, cta: storyContent.cta },
+  });
+  /** Image provider that answers each call with a distinct image (or fails the given calls). */
+  function frameProvider(failCalls: number[] = []): ImageProvider & { calls: ImageRequest[] } {
+    const calls: ImageRequest[] = [];
+    return {
+      id: 'openai',
+      calls,
+      async generateImage(request) {
+        calls.push(request);
+        if (failCalls.includes(calls.length)) throw new AIError('provider_error');
+        return {
+          image: Buffer.from(`image-${calls.length}`),
+          mimeType: 'image/jpeg',
+          model: request.model,
+          usage: { textInputTokens: 100, imageInputTokens: 0, outputTokens: 1000 },
+        };
+      },
+    };
+  }
+  const echoCompose = vi.fn(async ({ images }: { images: Buffer[] }) => ({
+    finals: images.map((image) => Buffer.from(`final-${image.toString()}`)),
+    bases: images,
+    previews: images.map(() => Buffer.from('preview')),
+    width: 1008,
+    height: 1792,
+    byteSize: 5,
+  }));
+
+  it('the brief keeps one sanitized scene per screen; a missing scene falls back to the main scene with a warning', () => {
+    const result = sequenceBrief();
+    expect(result.frameScenes).toHaveLength(3);
+    expect(new Set(result.frameScenes?.map((scene) => scene.subject)).size).toBe(3);
+    expect(result.frameScenes?.[1].subject).toContain('blank calendar blocks');
+
+    const missing = sequenceBrief({ frames: [] });
+    expect(missing.frameScenes).toHaveLength(3);
+    expect(missing.frameScenes?.every((scene) => scene.subject === missing.subject)).toBe(true);
+    expect(missing.warnings.join(' ')).toMatch(/frames: esperadas 3 cenas/);
+
+    // A scene sentence that could put text in the image is removed like the main fields.
+    const risky = sequenceBrief({
+      frames: [{ ...SCENES[0], subject: 'A phone with a big headline on screen. A smartphone beside a paper agenda.' }, SCENES[1], SCENES[2]],
+    });
+    expect(risky.frameScenes?.[0].subject).toBe('A smartphone beside a paper agenda.');
+
+    // Single-frame briefs carry no scenes, whatever the model returned.
+    expect(brief({ frames: SCENES }).frameScenes).toBeUndefined();
+  });
+
+  it('each screen gets its own image prompt: different scene, same family, no overlay text', () => {
+    const result = sequenceBrief();
+    const prompts = [0, 1, 2].map((index) => buildImagePrompt(result, index));
+    expect(new Set(prompts).size).toBe(3);
+    expect(prompts[0]).toContain('screen 1 of a 3-screen story sequence');
+    expect(prompts[0]).toContain('smartphone beside a paper agenda');
+    expect(prompts[1]).toContain('blank calendar blocks');
+    expect(prompts[2]).toContain('salon chair');
+    for (const prompt of prompts) {
+      expect(prompt).toContain('same visual family');
+      expect(prompt).toContain('#7c3aed');
+      for (const rule of IMAGE_PROMPT_RULES) expect(prompt).toContain(rule);
+      expect(prompt).not.toContain('Quem agenda');
+      expect(prompt).not.toContain('Chama no Direct');
+    }
+  });
+
+  it('generation asks for 3 images with distinct directions and records the 3-image cost', async () => {
+    const provider = frameProvider();
+    const { deps: d, store, files } = deps({
+      ai: fakeAI({ ...MODEL_BRIEF, frames: SCENES }),
+      images: createImageService({ providers: [provider] }),
+      compose: echoCompose,
+    });
+    const result = await runCreativeJob(sequenceJob(), d);
+
+    expect(provider.calls).toHaveLength(3);
+    expect(new Set(provider.calls.map((call) => call.prompt)).size).toBe(3);
+    // Brief (0.0005) + 3 images (0.0305 each).
+    expect(result).toEqual({ status: 'ready', costUsd: 0.092 });
+    expect(echoCompose).toHaveBeenCalledWith(
+      expect.objectContaining({ images: [Buffer.from('image-1'), Buffer.from('image-2'), Buffer.from('image-3')] }),
+    );
+    const uploaded = (files.upload.mock.calls[0] as unknown as [unknown, { bases: Buffer[]; finals: Buffer[] }])[1];
+    expect(uploaded.bases).toHaveLength(3);
+    expect(uploaded.finals).toHaveLength(3);
+    const done = (store.complete.mock.calls[0] as unknown as [unknown, { costUsd: number; fallbacks: string[]; brief: CreativeBrief }])[1];
+    expect(done.costUsd).toBe(0.092);
+    expect(done.fallbacks).toEqual([]);
+    expect(done.brief.frameScenes).toHaveLength(3);
+  });
+
+  it('one screen failing reuses a sibling image (fallback recorded); all failing fails the version', async () => {
+    const provider = frameProvider([2]);
+    const compose = vi.fn(async ({ images }: { images: Buffer[] }) => ({
+      finals: images,
+      bases: images,
+      previews: images,
+      width: 1008,
+      height: 1792,
+      byteSize: 5,
+    }));
+    const { deps: d, store } = deps({
+      ai: fakeAI({ ...MODEL_BRIEF, frames: SCENES }),
+      images: createImageService({ providers: [provider] }),
+      compose,
+    });
+    const result = await runCreativeJob(sequenceJob(), d);
+    expect(result).toEqual({ status: 'ready', costUsd: 0.0615 });
+    expect(compose).toHaveBeenCalledWith(
+      expect.objectContaining({ images: [Buffer.from('image-1'), Buffer.from('image-1'), Buffer.from('image-3')] }),
+    );
+    const done = (store.complete.mock.calls[0] as unknown as [unknown, { fallbacks: string[] }])[1];
+    expect(done.fallbacks).toContain('frame_image_reused');
+
+    const allFail = deps({
+      ai: fakeAI({ ...MODEL_BRIEF, frames: SCENES }),
+      images: createImageService({ providers: [frameProvider([1, 2, 3])] }),
+      compose: echoCompose,
+    });
+    expect(await runCreativeJob(sequenceJob(), allFail.deps)).toEqual({ status: 'failed', errorCode: 'image_failed' });
+    expect(allFail.files.upload).not.toHaveBeenCalled();
+  });
+
+  it('recomposing a sequence generates a new image per screen (no base download), keeping its scenes', async () => {
+    const provider = frameProvider();
+    const { deps: d, store, files } = deps({ images: createImageService({ providers: [provider] }), compose: echoCompose });
+    const sourceBrief = sequenceBrief();
+    const result = await runCreativeJob(
+      {
+        ...sequenceJob(),
+        source: {
+          id: 'source-id',
+          version: 2,
+          baseStoragePath: 'org-1/content-1/v2-source-id-base.jpg',
+          brief: sourceBrief,
+          provider: 'openai',
+          model: 'gpt-image-2.5-flare',
+          quality: 'medium',
+        },
+      },
+      d,
+    );
+    expect(result).toEqual({ status: 'ready', costUsd: 0.0915 });
+    expect(provider.calls).toHaveLength(3);
+    expect(new Set(provider.calls.map((call) => call.prompt)).size).toBe(3);
+    expect(files.download).not.toHaveBeenCalled();
+    const done = (store.complete.mock.calls[0] as unknown as [unknown, { brief: CreativeBrief; prompt: string | null }])[1];
+    expect(done.brief.recomposedFrom).toEqual({ creativeId: 'source-id', version: 2 });
+    expect(done.brief.frameScenes).toEqual(sourceBrief.frameScenes);
+    expect(done.prompt).toContain('screen 3 of a 3-screen story sequence');
+  });
+
+  it('recomposing an old sequence brief (one shared scene) still generates per screen', async () => {
+    const provider = frameProvider();
+    const { deps: d } = deps({ images: createImageService({ providers: [provider] }), compose: echoCompose });
+    // Pre-per-screen brief: frames, but no frameScenes.
+    const oldBrief = { ...sequenceBrief(), frameScenes: undefined };
+    const result = await runCreativeJob(
+      {
+        ...sequenceJob(),
+        source: { id: 'old', version: 1, baseStoragePath: 'org-1/content-1/v1-old-base.jpg', brief: oldBrief, provider: 'openai', model: 'gpt-image-2.5-flare', quality: 'medium' },
+      },
+      d,
+    );
+    expect(result.status).toBe('ready');
+    expect(provider.calls).toHaveLength(3);
+    expect(provider.calls[0].prompt).toContain('screen 1 of a 3-screen story sequence');
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Frame carousel and in-app confirmation (no window.confirm)
+// -----------------------------------------------------------------------------
+
+describe('frame carousel', () => {
+  const frames = [1, 2, 3].map((n) => ({ imageUrl: `https://signed.test/f${n}.jpg`, previewUrl: `https://signed.test/f${n}-preview.jpg` }));
+
+  it('renders one large frame with arrows, dots, counter and the screen role label', () => {
+    const html = renderToStaticMarkup(createElement(FrameCarousel, { frames, version: 3 }));
+    expect(html).toContain('Tela 1 · Contexto');
+    expect(html).toContain('1/3');
+    expect(html).toContain('aria-label="Tela anterior"');
+    expect(html).toContain('aria-label="Próxima tela"');
+    expect(html.match(/aria-label="Ir para a tela \d"/g)).toHaveLength(3);
+    expect(html).toContain('f1-preview.jpg');
+    // Only the current frame is shown, not the three side by side.
+    expect(html).not.toContain('f2-preview.jpg');
+    expect(html).not.toContain('f3-preview.jpg');
+  });
+
+  it('navigation wraps around and swipe needs a real horizontal travel', () => {
+    expect(frameIndexAt(0, 1, 3)).toBe(1);
+    expect(frameIndexAt(2, 1, 3)).toBe(0);
+    expect(frameIndexAt(0, -1, 3)).toBe(2);
+    expect(frameIndexAt(1, -1, 3)).toBe(0);
+    expect(swipeDirection(-80)).toBe(1);
+    expect(swipeDirection(80)).toBe(-1);
+    expect(swipeDirection(-10)).toBe(0);
+    expect(swipeDirection(0)).toBe(0);
+  });
+});
+
+describe('in-app confirmation dialog', () => {
+  it('renders title, message and Confirmar/Cancelar buttons when open, nothing when closed', () => {
+    const open = renderToStaticMarkup(
+      createElement(ConfirmDialog, {
+        open: true,
+        title: 'Excluir este rascunho?',
+        message: 'Esta ação não pode ser desfeita.',
+        confirmLabel: 'Excluir',
+        tone: 'danger' as const,
+        onConfirm: () => undefined,
+        onCancel: () => undefined,
+      }),
+    );
+    expect(open).toContain('<dialog');
+    expect(open).toContain('Excluir este rascunho?');
+    expect(open).toContain('Esta ação não pode ser desfeita.');
+    expect(open).toContain('>Excluir</button>');
+    expect(open).toContain('>Cancelar</button>');
+
+    const closed = renderToStaticMarkup(
+      createElement(ConfirmDialog, { open: false, title: 'Excluir?', onConfirm: () => undefined, onCancel: () => undefined }),
+    );
+    expect(closed).toBe('');
+  });
+
+  it('no window.confirm/window.alert is left in the app (automation auto-dismisses them)', () => {
+    const files = ['app', 'components', 'lib'].flatMap(sourceFiles);
+    for (const path of files) {
+      expect(read(path), path).not.toMatch(/window\.(confirm|alert)\s*\(/);
+    }
   });
 });

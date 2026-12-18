@@ -6,6 +6,7 @@ import { useActionState, useEffect, useRef, useState } from 'react';
 import { deleteContentDraftAction, saveContentDraftAction } from '@/app/(app)/content/actions';
 import { Field, FormAlert } from '@/components/auth/form-parts';
 import { useSubmitWithoutReset } from '@/components/brand/use-submit';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { initialFormState, type FormState } from '@/lib/auth/form-state';
 import { CONTENT_LIMITS, CONTENT_OBJECTIVES, OBJECTIVE_LABELS, REQUIRED_TEXT, type ContentFormat, type ContentStage } from '@/lib/content/constants';
 import type { ContentItem } from '@/lib/content/types';
@@ -65,15 +66,17 @@ export function DraftActions({ item, regenerable, canApprove, blockers, pillars,
   const [saveState, save, saving] = useActionState<FormState<ContentField>, FormData>(saveContentDraftAction, initialFormState);
   const [deleteState, remove, deleting] = useActionState<FormState, FormData>(deleteContentDraftAction, initialFormState);
   const [regen, setRegen] = useState<{ stage: ContentStage } | { error: string } | null>(null);
+  const [confirming, setConfirming] = useState<'regenerate' | 'delete' | null>(null);
   const [editing, setEditing] = useState(expanded);
   const abort = useRef<AbortController | null>(null);
+  const deleteForm = useRef<HTMLFormElement | null>(null);
+  const deleteConfirmed = useRef(false);
   const router = useRouter();
   const busy = saving || deleting || (regen !== null && 'stage' in regen);
 
   useEffect(() => () => abort.current?.abort(), []);
 
   async function regenerate() {
-    if (!window.confirm('Regenerar este rascunho? A versão atual (inclusive suas edições) será substituída.')) return;
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
@@ -97,7 +100,7 @@ export function DraftActions({ item, regenerable, canApprove, blockers, pillars,
       <div className="action-row">
         {canApprove && <ApproveButton item={item} blockers={blockers} mounted={expanded} />}
         {regenerable && (
-          <button type="button" className="btn small" onClick={regenerate} disabled={busy}>
+          <button type="button" className="btn small" onClick={() => setConfirming('regenerate')} disabled={busy}>
             {regen && 'stage' in regen ? <Loader2 size={14} className="spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}{' '}
             {regen && 'stage' in regen ? 'Regenerando…' : 'Regenerar'}
           </button>
@@ -133,20 +136,51 @@ export function DraftActions({ item, regenerable, canApprove, blockers, pillars,
             </noscript>
           )}
         </details>
-        <form id={`content-delete-${item.id}`} action={remove} className="action-end">
+        <form
+          id={`content-delete-${item.id}`}
+          ref={deleteForm}
+          action={remove}
+          className="action-end"
+          onSubmit={(event) => {
+            if (!deleteConfirmed.current) {
+              event.preventDefault();
+              setConfirming('delete');
+            }
+            deleteConfirmed.current = false;
+          }}
+        >
           <input type="hidden" name="content_id" value={item.id} />
-          <button
-            type="submit"
-            className="btn small ghost danger"
-            disabled={busy}
-            onClick={(event) => {
-              if (!window.confirm('Excluir este rascunho? Esta ação não pode ser desfeita.')) event.preventDefault();
-            }}
-          >
+          <button type="submit" className="btn small ghost danger" disabled={busy}>
             <Trash2 size={14} aria-hidden /> Excluir
           </button>
         </form>
       </div>
+
+      <ConfirmDialog
+        open={confirming === 'regenerate'}
+        title="Regenerar este rascunho?"
+        message="A versão atual (inclusive suas edições) será substituída."
+        confirmLabel="Regenerar"
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          setConfirming(null);
+          void regenerate();
+        }}
+      />
+      <ConfirmDialog
+        open={confirming === 'delete'}
+        title="Excluir este rascunho?"
+        message="Esta ação não pode ser desfeita."
+        confirmLabel="Excluir"
+        tone="danger"
+        pending={deleting}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          setConfirming(null);
+          deleteConfirmed.current = true;
+          deleteForm.current?.requestSubmit();
+        }}
+      />
 
       {!canApprove && <p className="hint">A aprovação é feita por um proprietário ou administrador.</p>}
 

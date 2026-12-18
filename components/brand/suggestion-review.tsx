@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Check, Database, Sparkles } from 'lucide-react';
 import { Fragment, useActionState, useEffect, useRef, useState } from 'react';
 import { approveBrandSuggestion } from '@/app/(app)/brand/actions';
 import { Field, FormAlert } from '@/components/auth/form-parts';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { initialFormState } from '@/lib/auth/form-state';
 import type { BrandSuggestion, Suggested, SuggestedItem, SuggestedText, SuggestionSource } from '@/lib/brand/extraction/schema';
 import { BRAND_LIMITS } from '@/lib/brand/limits';
@@ -260,8 +261,9 @@ export function SuggestionReview({
     }
   }, [state, onApproved]);
 
+  const [leaveAction, setLeaveAction] = useState<(() => void) | null>(null);
   function confirmLeave(action: () => void) {
-    if (window.confirm('Sair da revisão? A sugestão da IA será descartada e nada será salvo.')) action();
+    setLeaveAction(() => action);
   }
 
   const pagesRead = sources.website.pagesRead.length;
@@ -546,6 +548,19 @@ export function SuggestionReview({
           </button>
         </div>
       </div>
+      <ConfirmDialog
+        open={leaveAction !== null}
+        title="Sair da revisão?"
+        message="A sugestão da IA será descartada e nada será salvo."
+        confirmLabel="Sair da revisão"
+        tone="danger"
+        onCancel={() => setLeaveAction(null)}
+        onConfirm={() => {
+          const action = leaveAction;
+          setLeaveAction(null);
+          action?.();
+        }}
+      />
     </form>
   );
 }

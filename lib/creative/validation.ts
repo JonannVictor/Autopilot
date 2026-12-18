@@ -16,7 +16,7 @@ import { cleanText, forbiddenMatcher } from '@/lib/strategy/validate';
 import { CreativeError } from './errors';
 import { BRIEF_LIMITS } from './prompt';
 import type { BriefModelOutput } from './schema';
-import { BRIEF_STYLES, BRIEF_VERSION, OVERLAY_MODES, type BriefStyle, type CreativeBrief, type CreativePlan, type OverlayMode } from './types';
+import { BRIEF_STYLES, BRIEF_VERSION, OVERLAY_MODES, type BriefStyle, type CreativeBrief, type CreativePlan, type FrameScene, type OverlayMode } from './types';
 
 const L = BRIEF_LIMITS;
 
@@ -151,6 +151,32 @@ export function validateBrief(
     .filter((item) => item && !RISKY_SYMBOLS.test(without3d(item)))
     .slice(0, L.negativeConstraints);
 
+  // Story sequence: one scene direction per screen, sanitized like the main
+  // fields. A screen the model left out (or whose scene was removed whole)
+  // falls back to the brief's main scene — the sequence still gets one
+  // generated image per screen, and the fallback is recorded.
+  let frameScenes: FrameScene[] | undefined;
+  if (plan.frames.length > 1) {
+    if (output.frames.length !== plan.frames.length) {
+      warnings.push(`frames: esperadas ${plan.frames.length} cenas (uma por tela), recebidas ${output.frames.length}`);
+    }
+    frameScenes = plan.frames.map((_, index) => {
+      const raw = output.frames[index];
+      const sceneField = (name: string, value: string | undefined, max: number, fallback: string): string =>
+        value === undefined ? fallback : field(`frames[${index}].${name}`, value, max, fallback);
+      let sceneConcept = sceneField('visual_concept', raw?.visual_concept, L.visualConcept, visualConcept);
+      let sceneSubject = sceneField('subject', raw?.subject, L.subject, subject);
+      if (!sceneConcept) sceneConcept = cleanText(sceneSubject, L.visualConcept);
+      if (!sceneSubject) sceneSubject = cleanText(sceneConcept, L.subject);
+      return {
+        visualConcept: sceneConcept,
+        subject: sceneSubject,
+        environment: sceneField('environment', raw?.environment, L.environment, environment),
+        composition: sceneField('composition', raw?.composition, L.composition, composition),
+      };
+    });
+  }
+
   return {
     version: BRIEF_VERSION,
     format: plan.format,
@@ -173,6 +199,7 @@ export function validateBrief(
       cta: mode === 'headline_cta' ? plan.frames[plan.frames.length - 1].cta : null,
     },
     frames: fromScript && mode !== 'none' ? plan.frames : undefined,
+    frameScenes,
     // Portuguese guidance for the overlay; not sent to the image model.
     typographyGuidance: cleanText(output.typography_guidance.replace(/\s+/g, ' '), L.typographyGuidance),
     logoUsage: plan.logoUrl && output.logo_usage.trim().toLowerCase() !== 'none' ? 'corner' : 'none',

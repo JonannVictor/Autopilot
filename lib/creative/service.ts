@@ -2,12 +2,15 @@
 // "failed".
 //
 //   generate:  plan (code) → brief (text model, task "creative_brief", via the
-//              AIService/router) → validated brief → image prompt (code) →
-//              image (ImageService) → logo (real file) → composition → Storage
-//              → metadata ("ready").
-//   recompose: the base image and brief of an existing version + the content's
-//              CURRENT text → composition → Storage → a new version, without
-//              a new (paid) image generation.
+//              AIService/router) → validated brief → image prompt(s) (code) →
+//              image(s) (ImageService; a story sequence generates one image
+//              per screen, each with its own scene) → logo (real file) →
+//              composition → Storage → metadata ("ready").
+//   recompose: the brief of an existing version + the content's CURRENT text
+//              → composition → Storage → a new version. A single frame reuses
+//              the stored base image (no new paid generation); a story
+//              sequence generates a new image per screen, so its screens
+//              never share one scene.
 //
 // Every dependency is injected (server.ts wires the real ones; tests use
 // fakes). Runs in the background after the request answered (route uses
@@ -57,7 +60,7 @@ export type CreativeDeps = {
     remove(paths: string[]): Promise<void>;
   };
   loadLogo(url: string, signal: AbortSignal): Promise<LogoResult>;
-  compose(input: { image: Buffer; brief: CreativeBrief; logo: Buffer | null }): Promise<ComposedCreative>;
+  compose(input: { images: Buffer[]; brief: CreativeBrief; logo: Buffer | null }): Promise<ComposedCreative>;
   now?: () => number;
   /** Overrides the deadline (tests). */
   signal?: AbortSignal;
@@ -83,6 +86,20 @@ export function recomposedBrief(source: CreativeBrief, plan: CreativePlan, from:
       cta: mode === 'headline_cta' ? plan.frames[plan.frames.length - 1].cta : null,
     },
     frames: plan.framesFromScript && mode !== 'none' ? plan.frames : undefined,
+    // A sequence recomposes with one generated image per screen: keep the
+    // source scenes when they match the current screens; an older brief
+    // (one shared scene) derives each screen's scene from its main scene.
+    frameScenes:
+      plan.frames.length > 1
+        ? source.frameScenes?.length === plan.frames.length
+          ? source.frameScenes
+          : plan.frames.map(() => ({
+              visualConcept: source.visualConcept,
+              subject: source.subject,
+              environment: source.environment,
+              composition: source.composition,
+            }))
+        : undefined,
     logoUsage: plan.logoUrl ? 'corner' : 'none',
     logoSource: plan.logoUrl,
     warnings: [],
@@ -115,18 +132,77 @@ export async function runCreativeJob(job: CreativeJob, deps: CreativeDeps): Prom
     : Promise.resolve(null);
 
   try {
-    let image: Buffer;
+    let images: Buffer[];
     let origin: { provider: string; model: string; quality: CompletedCreative['quality'] };
 
-    if (job.source) {
-      // Recompose: no model call.
+    // One generated image per frame: a story sequence gets a different scene
+    // per screen (brief.frameScenes), everything else a single image. A
+    // screen whose generation fails reuses the first image that succeeded
+    // (fallback recorded) instead of sinking the whole version; only when
+    // every screen fails does the job fail, with the first error.
+    const generateImages = async (frameBrief: CreativeBrief): Promise<{ images: Buffer[]; origin: typeof origin; prompts: string[] }> => {
+      const frameCount = Math.max(1, plan.frames.length);
+      const prompts = Array.from({ length: frameCount }, (_, index) =>
+        buildImagePrompt(frameBrief, frameCount > 1 ? index : undefined),
+      );
+      // Recorded before generating: a failed version keeps what was asked.
+      prompt = prompts.join('\n\n');
+      log('image', { quality: job.quality, frames: frameCount });
+      const results = await Promise.allSettled(
+        prompts.map((framePrompt, index) =>
+          deps.images.generate({
+            purpose: job.quality,
+            prompt: framePrompt,
+            size: { width: plan.width, height: plan.height },
+            context: {
+              organizationId: creative.organizationId,
+              userId: job.userId,
+              feature: 'creative_generation',
+              metadata: {
+                content_id: creative.contentId,
+                creative_id: creative.id,
+                version: creative.version,
+                ...(frameCount > 1 ? { frame: index + 1, frames: frameCount } : {}),
+              },
+            },
+            signal,
+          }),
+        ),
+      );
+      const generated = results.map((result) => (result.status === 'fulfilled' ? result.value : null));
+      const first = generated.find((value) => value !== null);
+      if (!first) {
+        const failure = results.find((result) => result.status === 'rejected') as PromiseRejectedResult;
+        throw failure.reason;
+      }
+      for (const value of generated) if (value) addCost(value.costUsd);
+      if (generated.some((value) => value === null)) fallbacks.push('frame_image_reused');
+      return {
+        images: generated.map((value) => (value ?? first).image),
+        origin: { provider: first.provider, model: first.model, quality: first.quality },
+        prompts,
+      };
+    };
+
+    if (job.source && plan.frames.length <= 1) {
+      // Recompose of a single frame: no model call, reuse the base image.
       const { source } = job;
       if (!source.baseStoragePath || !source.brief || !source.provider || !source.model) throw new CreativeError('not_recomposable');
       brief = recomposedBrief(source.brief, plan, source);
       stage = 'storage';
-      image = await deps.files.download(source.baseStoragePath);
+      images = [await deps.files.download(source.baseStoragePath)];
       origin = { provider: source.provider, model: source.model, quality: source.quality ?? 'medium' };
       addCost(0);
+    } else if (job.source) {
+      // Recompose of a story sequence: same brief directions and current
+      // text, but a new generated image per screen (never one shared scene).
+      const { source } = job;
+      if (!source.brief) throw new CreativeError('not_recomposable');
+      brief = recomposedBrief(source.brief, plan, source);
+      stage = 'image';
+      const generated = await generateImages(brief);
+      images = generated.images;
+      origin = generated.origin;
     } else {
       log('brief');
       const answer = await deps.ai.generateStructured({
@@ -146,25 +222,11 @@ export async function runCreativeJob(job: CreativeJob, deps: CreativeDeps): Prom
       });
       addCost(answer.costUsd);
       brief = validateBrief(answer.output, plan, context, { writtenBy: { provider: answer.provider, model: answer.model } });
-      prompt = buildImagePrompt(brief);
 
       stage = 'image';
-      log('image', { quality: job.quality });
-      const generated = await deps.images.generate({
-        purpose: job.quality,
-        prompt,
-        size: { width: plan.width, height: plan.height },
-        context: {
-          organizationId: creative.organizationId,
-          userId: job.userId,
-          feature: 'creative_generation',
-          metadata: { content_id: creative.contentId, creative_id: creative.id, version: creative.version },
-        },
-        signal,
-      });
-      addCost(generated.costUsd);
-      image = generated.image;
-      origin = { provider: generated.provider, model: generated.model, quality: generated.quality };
+      const generated = await generateImages(brief);
+      images = generated.images;
+      origin = generated.origin;
     }
 
     stage = 'compose';
@@ -172,7 +234,7 @@ export async function runCreativeJob(job: CreativeJob, deps: CreativeDeps): Prom
     if (logo && !logo.ok) fallbacks.push(logo.fallback);
     if (!logo?.ok) brief = { ...brief, logoUsage: 'none' };
     signal.throwIfAborted();
-    const composed = await deps.compose({ image, brief, logo: logo?.ok ? logo.image : null });
+    const composed = await deps.compose({ images, brief, logo: logo?.ok ? logo.image : null });
 
     stage = 'storage';
     signal.throwIfAborted();
