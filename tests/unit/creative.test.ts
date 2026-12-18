@@ -1004,3 +1004,81 @@ describe('story sequence creative', () => {
     expect(result.finals[1].equals(result.finals[2])).toBe(false);
   });
 });
+
+describe('single informative story creative', () => {
+  const SCRIPT =
+    'Agendamento manual consome teu dia inteiro.\nCom agendamento online, o cliente escolhe o horário sozinho e tu só confirma.\nMenos mensagem trocada, menos horário perdido.\nHoje tu agenda como? Responde ao story ou chama no Direct.';
+  const storyContent = { format: 'story', title: 'Agendamento manual consome teu dia inteiro.', cta: 'Chama no Direct', script: SCRIPT };
+
+  it('plans one frame from the script: headline + informative body + CTA pill', () => {
+    const result = planCreative(storyContent, context());
+    expect(result.framesFromScript).toBe(true);
+    expect(result.frames).toEqual([
+      {
+        headline: 'Agendamento manual consome teu dia inteiro.',
+        body: 'Com agendamento online, o cliente escolhe o horário sozinho e tu só confirma. Menos mensagem trocada, menos horário perdido. Hoje tu agenda como? Responde ao story ou chama no Direct.',
+        cta: 'Chama no Direct',
+      },
+    ]);
+    expect(result.overlay).toEqual(result.frames[0]);
+  });
+
+  it('the brief carries the single frame (body included) and always draws it', () => {
+    const result = validateBrief({ ...MODEL_BRIEF, text_overlay: 'none' }, planCreative(storyContent, context()), context());
+    expect(result.textOverlay.mode).toBe('headline_cta');
+    expect(result.frames).toHaveLength(1);
+    expect(result.frames?.[0].body).toContain('agendamento online');
+  });
+
+  it('fingerprint covers the informative text; editing it marks the creative stale', () => {
+    const before = creativeFingerprint(storyContent);
+    const edited = creativeFingerprint({ ...storyContent, script: SCRIPT.replace('dia inteiro', 'dia todo') });
+    expect(edited).not.toBe(before);
+  });
+
+  it('composes one final with headline and body over the base image', async () => {
+    const generated = await sharp({ create: { width: 1008, height: 1792, channels: 3, background: '#334155' } }).jpeg().toBuffer();
+    const result = await composeCreative({
+      image: generated,
+      brief: validateBrief(MODEL_BRIEF, planCreative(storyContent, context()), context()),
+      logo: null,
+    });
+    expect(result.finals).toHaveLength(1);
+    expect(result.previews).toHaveLength(1);
+  });
+});
+
+describe('recompose after content regeneration (1 screen → 3 screens)', () => {
+  const SEQUENCE =
+    'Quem agenda pelo WhatsApp conhece essa correria.\n---\nCom agendamento online, o cliente escolhe sozinho.\nTu só confirma o horário.\n---\nHoje tu agenda como? Responde ao story.';
+  const current = { format: 'story', title: 'Quem agenda pelo WhatsApp conhece essa correria.', cta: 'Chama no Direct', script: SEQUENCE };
+
+  it('a creative made from the old single screen is stale against the sequence', () => {
+    const legacy = { format: 'story', title: 'Qual tarefa tua ferramenta não atende?', cta: null, script: 'Qual tarefa tua ferramenta não atende? Responde ao story.' };
+    expect(creativeFingerprint(current)).not.toBe(creativeFingerprint(legacy));
+  });
+
+  it('recomposing with the current text produces the 3 frames in publish order', async () => {
+    // The old brief: single frame, no frames array (pre-sequence creative).
+    const sourceBrief = validateBrief(
+      MODEL_BRIEF,
+      planCreative({ format: 'story', title: 'Qual tarefa tua ferramenta não atende?', cta: null, script: 'Qual tarefa tua ferramenta não atende? Responde ao story.' }, context()),
+      context(),
+    );
+    expect(sourceBrief.frames).toBeUndefined();
+
+    const brief = recomposedBrief(sourceBrief, planCreative(current, context()), { id: 'old', version: 2 });
+    expect(brief.textOverlay.mode).toBe('headline_cta');
+    expect(brief.frames?.map((frame) => frame.headline)).toEqual([
+      'Quem agenda pelo WhatsApp conhece essa correria.',
+      'Com agendamento online, o cliente escolhe sozinho.',
+      'Hoje tu agenda como? Responde ao story.',
+    ]);
+    expect(brief.frames?.[2].cta).toBe('Chama no Direct');
+
+    const generated = await sharp({ create: { width: 1008, height: 1792, channels: 3, background: '#334155' } }).jpeg().toBuffer();
+    const result = await composeCreative({ image: generated, brief, logo: null });
+    expect(result.finals).toHaveLength(3);
+    expect(result.previews).toHaveLength(3);
+  });
+});

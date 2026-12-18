@@ -41,6 +41,7 @@ export function writtenDraft(overrides: Partial<WrittenDraft> = {}): WrittenDraf
   return {
     slot: counter,
     format: 'post',
+    storyFormat: null,
     pillar: 'Educação',
     plannedDate: TODAY,
     topic: `Tema ${counter}`,

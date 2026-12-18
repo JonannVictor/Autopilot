@@ -136,12 +136,12 @@ export function validateBrief(
   if (output.color_palette.length > chosen.length) warnings.push('color_palette: cores fora do Brand Brain ignoradas');
   const colorPalette = (chosen.length > 0 ? chosen : plan.brandColors).slice(0, 3);
 
-  // The overlay never asks for text the plan does not have. A story sequence
-  // always draws its screens (that is the content); the model only chooses
-  // the position for it.
-  const sequence = plan.frames.length > 1;
+  // The overlay never asks for text the plan does not have. A story written
+  // from its script (sequence or single informative screen) always draws its
+  // screens (that is the content); the model only chooses the position.
+  const fromScript = plan.framesFromScript;
   let mode: OverlayMode = pick(output.text_overlay, OVERLAY_MODES, plan.overlay.headline ? 'headline' : 'none');
-  if (sequence) mode = plan.frames[plan.frames.length - 1].cta ? 'headline_cta' : 'headline';
+  if (fromScript) mode = plan.frames[plan.frames.length - 1].cta ? 'headline_cta' : 'headline';
   else if (!plan.overlay.headline) mode = 'none';
   else if (mode === 'headline_cta' && !plan.overlay.cta) mode = 'headline';
   const position = output.text_position.trim().toLowerCase() === 'top' ? 'top' : 'bottom';
@@ -172,7 +172,7 @@ export function validateBrief(
       headline: mode === 'none' ? null : plan.overlay.headline,
       cta: mode === 'headline_cta' ? plan.frames[plan.frames.length - 1].cta : null,
     },
-    frames: sequence && mode !== 'none' ? plan.frames : undefined,
+    frames: fromScript && mode !== 'none' ? plan.frames : undefined,
     // Portuguese guidance for the overlay; not sent to the image model.
     typographyGuidance: cleanText(output.typography_guidance.replace(/\s+/g, ' '), L.typographyGuidance),
     logoUsage: plan.logoUrl && output.logo_usage.trim().toLowerCase() !== 'none' ? 'corner' : 'none',

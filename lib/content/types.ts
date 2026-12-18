@@ -7,12 +7,15 @@
 
 import type { ContentStatus, ContentType } from '@/types/domain';
 import type { ContentFormat, ContentObjective } from './constants';
+import type { StoryFormat } from './story';
 
 /** One planned piece: decided by code (lib/content/plan.ts), filled by the AI. */
 export type ContentSlot = {
   /** 1-based position in the batch; the model answers per slot. */
   index: number;
   format: ContentFormat;
+  /** Stories only: 3-screen sequence or single informative screen (alternating, plan.ts). */
+  storyFormat: StoryFormat | null;
   pillar: string;
   /** YYYY-MM-DD */
   plannedDate: string;
@@ -26,6 +29,8 @@ export type ContentSlot = {
 export type ContentDraft = {
   slot: number;
   format: ContentFormat;
+  /** Stories only: the slot's story format, recorded so regeneration keeps it. */
+  storyFormat: StoryFormat | null;
   pillar: string;
   plannedDate: string;
   topic: string;
@@ -54,6 +59,8 @@ export type ContentGeneration = {
   /** Items generated together share it. */
   batchId: string;
   slot: number;
+  /** Stories only: sequence or single informative screen; null in older drafts. */
+  storyFormat: StoryFormat | null;
   suggestedTopic: string | null;
   warnings: string[];
   /** Set when someone edits the draft. */

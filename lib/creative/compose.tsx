@@ -182,9 +182,10 @@ export async function composeCreative({ image, brief, logo }: { image: Buffer; b
     .toBuffer();
 
   // One base image, one overlay per frame: a story sequence keeps the same
-  // scene across its screens, only the text changes.
+  // scene across its screens, only the text changes. A single informative
+  // screen carries its one frame (headline + body) the same way.
   const frames: OverlayText[] =
-    brief.frames && brief.frames.length > 1
+    brief.frames && brief.frames.length > 0
       ? brief.frames
       : [{ headline: brief.textOverlay.headline, body: null, cta: brief.textOverlay.cta }];
   const logoLayer = logo && brief.logoUsage === 'corner' ? await placeLogo(logo, brief) : null;

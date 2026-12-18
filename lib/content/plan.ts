@@ -13,6 +13,7 @@ import type { PostingFrequency } from '@/lib/settings/frequency';
 import type { StrategyPillar } from '@/lib/strategy/types';
 import { foldText } from '@/lib/strategy/validate';
 import { BATCH_DAYS, CONTENT_FORMATS, FORMAT_FREQUENCY_KEY, type ContentFormat } from './constants';
+import { storyFormatAt } from './story';
 import type { ContentHistoryEntry, ContentSlot } from './types';
 
 export type BatchWindow = { start: string; end: string; days: number };
@@ -183,12 +184,16 @@ export function planBatch({ window, frequency, pillars, cycle, services }: PlanI
     if (name) serviceUsage.set(foldText(name), (serviceUsage.get(foldText(name)) ?? 0) + 1);
   }
 
+  // Stories mix both formats, alternating in batch order: 1st story is a
+  // 3-screen sequence, 2nd a single informative screen, 3rd a sequence…
+  let storyPosition = 0;
   return dated.map((slot, index) => {
     const pillar = pillars.find((candidate) => candidate.name === assigned[index])!;
     const pillarServices = pillar.services.map((name) => activeByKey.get(foldText(name))).filter((name): name is string => Boolean(name));
     return {
       index: index + 1,
       format: slot.format,
+      storyFormat: slot.format === 'story' ? storyFormatAt(storyPosition++) : null,
       pillar: pillar.name,
       plannedDate: slot.plannedDate,
       suggestedTopic: leastUsed(pillar.topics, topicUsage),

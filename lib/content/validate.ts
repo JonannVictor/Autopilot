@@ -12,8 +12,9 @@
 //    ignoring case/accents); anything else is dropped with a warning;
 //  - format: the texts each format needs (REQUIRED_TEXT) must survive the
 //    cleaning, texts a format does not use are discarded;
-//  - story format (story.ts): exactly 3 informative screens, no sticker ask,
-//    reply CTA on the last screen; anything else is dropped as incomplete;
+//  - story format (story.ts): the slot's format — a 3-screen sequence or a
+//    single informative screen (headline + value lines + reply CTA), never a
+//    lone generic question, no sticker ask; anything else is dropped;
 //  - repetition (dedupe.ts): pieces repeating the history or another piece of
 //    the batch are dropped.
 
@@ -23,7 +24,7 @@ import { CLAIM_LABELS, createClaimGuard, type ClaimKind } from './claims';
 import { CONTENT_LIMITS, CONTENT_OBJECTIVES, OBJECTIVE_LABELS, REQUIRED_TEXT, type ContentObjective } from './constants';
 import { contentHash, findRepeated, type Comparable } from './dedupe';
 import type { ContentModelPiece } from './schema';
-import { formatStoryScreens, parseStoryScreens, storyScreenProblem } from './story';
+import { formatStoryScreens, parseStoryScreens, storyFormatProblem } from './story';
 import { cleanMultiline, removeSentences } from './text';
 import type { ContentDraft, ContentHistoryEntry, ContentSlot } from './types';
 
@@ -130,14 +131,16 @@ export function validateContentBatch(pieces: ContentModelPiece[], input: Content
       dropped.incomplete++;
       continue;
     }
-    // A story is a 3-screen sequence (context, value, question + CTA): a
-    // script outside that format (one generic question, a sticker ask, no
-    // reply CTA) is dropped instead of reaching review half-formed. The
-    // screens of one story are one piece, so the repetition check below
-    // compares the piece (title/topic) — never screen against screen.
+    // A story follows its slot's format: a 3-screen sequence (context, value,
+    // question + CTA) or a single informative screen (headline, value lines,
+    // reply CTA). A script outside that format (one generic question, a
+    // sticker ask, no reply CTA) is dropped instead of reaching review
+    // half-formed. The screens of one story are one piece, so the repetition
+    // check below compares the piece (title/topic) — never screen against
+    // screen.
     if (slot.format === 'story') {
       const screens = parseStoryScreens(script);
-      if (storyScreenProblem(screens)) {
+      if (storyFormatProblem(screens, slot.storyFormat ?? 'sequence')) {
         dropped.incomplete++;
         continue;
       }
@@ -172,6 +175,7 @@ export function validateContentBatch(pieces: ContentModelPiece[], input: Content
     drafts.push({
       slot: slot.index,
       format: slot.format,
+      storyFormat: slot.format === 'story' ? (slot.storyFormat ?? 'sequence') : null,
       pillar: slot.pillar,
       plannedDate: slot.plannedDate,
       topic,

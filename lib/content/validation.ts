@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { readString, type FieldErrors } from '@/lib/auth/validation';
 import { CONTENT_LIMITS, REQUIRED_TEXT, type ContentFormat } from './constants';
 import { plannedDateError } from './review';
-import { parseStoryScreens, storyScreenProblem } from './story';
+import { isInformativeSingle, parseStoryScreens, singleStoryProblem, storyScreenProblem } from './story';
 import type { ContentDraftEdit } from './types';
 import { parseObjective } from './validate';
 
@@ -97,12 +97,20 @@ export function parseContentEditForm(formData: FormData, { format, pillars, serv
   else if (uses.includes('script') && !script) errors.script = format === 'story' ? 'Informe o texto do story.' : 'Informe o roteiro.';
   else if (format === 'story' && script.includes('---')) {
     // Editing a sequence: the 3 screens must stay valid (context, value,
-    // question + CTA). A legacy single-screen story (no separator) is kept.
+    // question + CTA).
     const problem = storyScreenProblem(parseStoryScreens(script));
     if (problem === 'count') errors.script = 'O story é uma sequência de 3 telas separadas por uma linha com ---.';
     else if (problem === 'too_long') errors.script = 'Cada tela do story tem no máximo 3 linhas curtas.';
     else if (problem === 'sticker') errors.script = 'Story não pode pedir enquete, caixa de pergunta ou adesivo: peça para responder ao story ou chamar no Direct.';
     else if (problem === 'missing_cta') errors.script = 'A última tela do story precisa convidar a responder ao story ou chamar no Direct.';
+  } else if (format === 'story' && isInformativeSingle(script)) {
+    // Editing a single informative screen: headline + value lines + reply CTA
+    // must stay valid. A legacy short single screen is kept as it is.
+    const problem = singleStoryProblem(parseStoryScreens(script));
+    if (problem === 'thin') errors.script = 'Story de tela única precisa de gancho, pelo menos 2 linhas de conteúdo e o convite no fim.';
+    else if (problem === 'too_long') errors.script = 'Story de tela única tem no máximo 5 linhas curtas (gancho, conteúdo e convite).';
+    else if (problem === 'sticker') errors.script = 'Story não pode pedir enquete, caixa de pergunta ou adesivo: peça para responder ao story ou chamar no Direct.';
+    else if (problem === 'missing_cta') errors.script = 'A última linha do story precisa convidar a responder ao story ou chamar no Direct.';
   }
 
   const cta = oneLine(readString(formData, 'cta'));

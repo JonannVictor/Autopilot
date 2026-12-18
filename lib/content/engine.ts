@@ -16,6 +16,7 @@ import { HISTORY_LIMITS, SLOTS_PER_CALL, type ContentStage } from './constants';
 import { nextBatchWindow, planBatch, type BatchWindow } from './plan';
 import { buildContentUserMessage, CONTENT_SYSTEM_PROMPT } from './prompt';
 import { contentModelOutputSchema, type ContentModelPiece } from './schema';
+import type { StoryFormat } from './story';
 import type { ContentDraft, ContentHistoryEntry, ContentSlot } from './types';
 import { ContentError, validateContentBatch } from './validate';
 
@@ -196,15 +197,22 @@ export async function writeContent(
   };
 }
 
-/** One draft rewritten for the same slot (format, pillar, day); it must differ from the current version. */
+/**
+ * One draft rewritten for the same slot (format, pillar, day); it must differ
+ * from the current version. A story keeps its slot's story format (sequence
+ * or single informative screen), so the week's mix survives regeneration.
+ */
 export async function regenerateContentDraft(
-  inputs: ContentInputs & { item: ContentHistoryEntry & { format: ContentSlot['format']; pillar: string; serviceName: string | null } },
+  inputs: ContentInputs & {
+    item: ContentHistoryEntry & { format: ContentSlot['format']; storyFormat: StoryFormat | null; pillar: string; serviceName: string | null };
+  },
   options: EngineOptions,
 ): Promise<WrittenDraft> {
   const { item } = inputs;
   const slot: ContentSlot = {
     index: 1,
     format: item.format,
+    storyFormat: item.format === 'story' ? (item.storyFormat ?? 'sequence') : null,
     pillar: item.pillar,
     plannedDate: item.plannedDate ?? localDate((options.now ?? (() => new Date()))()),
     suggestedTopic: item.suggestedTopic,

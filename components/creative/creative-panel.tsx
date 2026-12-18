@@ -26,6 +26,8 @@ const POLL_MS = 3000;
 export type CreativePanelProps = {
   contentId: string;
   format: string;
+  /** Screens of the current story script (3 = sequence, 1 otherwise). */
+  storyScreens?: number;
   /** The format has a creative preset (carousel does not). */
   supported: boolean;
   versions: CreativeView[];
@@ -64,7 +66,7 @@ function ActionForm({ id, action, creativeId, children, tone = '' }: { id: strin
   );
 }
 
-export function CreativePanel({ contentId, format, supported, versions, readiness, canGenerate, canApprove }: CreativePanelProps) {
+export function CreativePanel({ contentId, format, storyScreens = 1, supported, versions, readiness, canGenerate, canApprove }: CreativePanelProps) {
   const router = useRouter();
   const preset = presetForFormat(format);
   const serverGenerating = versions.find((version) => version.status === 'generating') ?? null;
@@ -223,7 +225,7 @@ export function CreativePanel({ contentId, format, supported, versions, readines
               <span className="pill">Aguardando aprovação</span>
             )}
             {selected.stale && (
-              <span className="pill tone-warning" title="O título ou o CTA do conteúdo mudou depois deste criativo.">
+              <span className="pill tone-warning" title="O texto do conteúdo (título, roteiro ou CTA) mudou depois deste criativo.">
                 <AlertTriangle size={12} aria-hidden /> Texto desatualizado
               </span>
             )}
@@ -233,6 +235,12 @@ export function CreativePanel({ contentId, format, supported, versions, readines
               </span>
             )}
           </div>
+          {selected.stale && storyScreens > selected.frames.length && (
+            <p className="hint">
+              O roteiro atual tem {storyScreens} telas, mas este criativo foi feito com o texto anterior ({selected.frames.length}{' '}
+              {selected.frames.length === 1 ? 'tela' : 'telas'}). Recomponha com o texto atual para gerar as {storyScreens} telas na ordem de publicação.
+            </p>
+          )}
           <p className="hint creative-origin">
             {selected.recomposedFrom ? `Recomposto da v${selected.recomposedFrom}` : selected.model}
             {selected.quality && !selected.recomposedFrom ? ` · ${QUALITY_LABELS[selected.quality] ?? selected.quality}` : ''}

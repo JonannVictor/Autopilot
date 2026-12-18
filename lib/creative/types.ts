@@ -45,6 +45,12 @@ export type CreativePlan = {
    * + CTA — same base image, one text per screen), 1 for everything else.
    */
   frames: OverlayText[];
+  /**
+   * The frames come from the story script (sequence or single informative
+   * screen): the brief must carry them — body included — and always draw
+   * them, even when there is only one frame.
+   */
+  framesFromScript: boolean;
   /** Valid hex colors of the Brand Brain (empty: neutral fallback). */
   brandColors: string[];
   /** The Brand Brain logo URL, when there is one. */
@@ -74,7 +80,8 @@ export type CreativeBrief = {
   colorPalette: string[];
   textOverlay: { mode: OverlayMode; position: TextPosition; headline: string | null; cta: string | null };
   /**
-   * Overlay of every frame of a story sequence (absent in briefs written
+   * Overlay of every frame of a story written from its script: 3 frames for a
+   * sequence, 1 for a single informative screen (absent in briefs written
    * before sequences: those creatives have the single frame of textOverlay).
    */
   frames?: OverlayText[];
