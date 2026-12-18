@@ -49,6 +49,40 @@ function withoutEmoji(value: string | null, fallbacks: string[], code: string): 
 }
 
 /**
+ * A headline past the overlay limit is split, never dropped: the first
+ * sentence (or the words that fit) stays the headline and the rest becomes
+ * the body, so the reviewed text still reaches the image whole. Only a
+ * single word longer than the limit cannot be drawn.
+ */
+function splitLongHeadline(text: string, fallbacks: string[]): { headline: string | null; body: string | null } {
+  if (text.length <= OVERLAY_LIMITS.headline) return { headline: text, body: null };
+  const sentence = text.match(/^.*?[.!?:](?=\s|$)/)?.[0];
+  const cut = text.lastIndexOf(' ', OVERLAY_LIMITS.headline);
+  const head = sentence && sentence.length <= OVERLAY_LIMITS.headline ? sentence : cut > 0 ? text.slice(0, cut) : '';
+  const rest = clean(text.slice(head.length));
+  if (!head || !rest) {
+    fallbacks.push('headline_too_long');
+    return { headline: null, body: null };
+  }
+  fallbacks.push('headline_split');
+  return { headline: head, body: rest };
+}
+
+/**
+ * A body past the overlay limit keeps its complete sentences that fit
+ * (word boundary + ellipsis when even the first sentence is too long),
+ * instead of leaving the frame with the headline alone.
+ */
+function fitBody(text: string, fallbacks: string[]): string {
+  if (text.length <= OVERLAY_LIMITS.body) return text;
+  fallbacks.push('body_truncated');
+  const sentences = text.slice(0, OVERLAY_LIMITS.body).match(/^[\s\S]*[.!?](?=\s|$)/)?.[0];
+  if (sentences) return sentences;
+  const cut = text.lastIndexOf(' ', OVERLAY_LIMITS.body - 1);
+  return `${cut > 0 ? text.slice(0, cut) : text.slice(0, OVERLAY_LIMITS.body - 1)}…`;
+}
+
+/**
  * Fingerprint of the content text a creative is composed with (format, title,
  * CTA). When the content's fingerprint differs from the creative's
  * source_fingerprint, the text on the image is out of date.
@@ -74,12 +108,12 @@ export function planCreative(content: PlannableContent, context: BrandContext): 
   const guard = createClaimGuard(context);
 
   let headline: string | null = withoutEmoji(clean(content.title) || null, fallbacks, 'headline_emoji_removed');
+  let headlineBody: string | null = null;
   if (headline && guard.unsupported(headline).length > 0) {
     headline = null;
     fallbacks.push('headline_claim_removed');
-  } else if (headline && headline.length > OVERLAY_LIMITS.headline) {
-    headline = null;
-    fallbacks.push('headline_too_long');
+  } else if (headline) {
+    ({ headline, body: headlineBody } = splitLongHeadline(headline, fallbacks));
   }
 
   let cta: string | null = withoutEmoji(clean(content.cta) || null, fallbacks, 'cta_emoji_removed');
@@ -98,8 +132,9 @@ export function planCreative(content: PlannableContent, context: BrandContext): 
   // A single informative screen is one such frame. The first line of a screen
   // headline, the rest is the body; the CTA pill closes the story (last
   // frame only). Each screen passes the same claims/length checks as a
-  // headline — a screen that fails loses its text (fallback recorded), never
-  // the sequence. A legacy short single screen keeps the title overlay.
+  // headline — a screen with an unsupported claim loses its text (fallback
+  // recorded), never the sequence; a long screen is split headline/body.
+  // A legacy short single screen keeps the title overlay.
   const screens = content.format === 'story' ? parseStoryScreens(content.script) : [];
   const framesFromScript = screens.length > 1 || (content.format === 'story' && isInformativeSingle(content.script));
   let frames: OverlayText[];
@@ -107,20 +142,19 @@ export function planCreative(content: PlannableContent, context: BrandContext): 
     frames = screens.map((screen, index) => {
       const [first, ...rest] = screen.split('\n');
       let frameHeadline: string | null = withoutEmoji(clean(first) || null, fallbacks, 'headline_emoji_removed');
+      let splitBody: string | null = null;
       if (frameHeadline && guard.unsupported(frameHeadline).length > 0) {
         frameHeadline = null;
         fallbacks.push('headline_claim_removed');
-      } else if (frameHeadline && frameHeadline.length > OVERLAY_LIMITS.headline) {
-        frameHeadline = null;
-        fallbacks.push('headline_too_long');
+      } else if (frameHeadline) {
+        ({ headline: frameHeadline, body: splitBody } = splitLongHeadline(frameHeadline, fallbacks));
       }
-      let body: string | null = withoutEmoji(clean(rest.join(' ')) || null, fallbacks, 'body_emoji_removed');
+      let body: string | null = withoutEmoji(clean([splitBody, ...rest].filter(Boolean).join(' ')) || null, fallbacks, 'body_emoji_removed');
       if (body && guard.unsupported(body).length > 0) {
         body = null;
         fallbacks.push('body_claim_removed');
-      } else if (body && body.length > OVERLAY_LIMITS.body) {
-        body = null;
-        fallbacks.push('body_too_long');
+      } else if (body) {
+        body = fitBody(body, fallbacks);
       }
       if (!frameHeadline) body = null;
       return { headline: frameHeadline, body, cta: index === screens.length - 1 && frameHeadline ? cta : null };
@@ -129,7 +163,7 @@ export function planCreative(content: PlannableContent, context: BrandContext): 
     cta = frames[frames.length - 1].cta;
   } else {
     if (!headline) cta = null;
-    frames = [{ headline, body: null, cta }];
+    frames = [{ headline, body: headline ? headlineBody : null, cta }];
   }
 
   const brandColors = validBrandColors(context.brand.visualIdentity.colors);

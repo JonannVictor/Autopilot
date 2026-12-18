@@ -65,7 +65,13 @@ export function readableOn(hex: string): '#0b0b0e' | '#ffffff' {
 
 /** Headline size (px) by length: short hooks big, longer titles smaller. */
 export function headlineSize(text: string, width: number): number {
-  const ratio = text.length <= 28 ? 0.088 : text.length <= 50 ? 0.072 : text.length <= 70 ? 0.062 : 0.054;
+  const ratio = text.length <= 28 ? 0.088 : text.length <= 50 ? 0.072 : text.length <= 70 ? 0.062 : text.length <= 90 ? 0.054 : 0.046;
+  return Math.round(width * ratio);
+}
+
+/** Body size (px) by length, so a long support text still fits the zone. */
+export function bodySize(text: string, width: number): number {
+  const ratio = text.length <= 120 ? 0.042 : text.length <= 200 ? 0.037 : 0.033;
   return Math.round(width * ratio);
 }
 
@@ -103,7 +109,7 @@ function overlayElement(brief: CreativeBrief, frame: OverlayText) {
         <div style={{ width: Math.round(width * 0.09), height: Math.max(6, Math.round(width * 0.009)), borderRadius: 999, background: accent, marginBottom: Math.round(size * 0.45) }} />
         <div style={{ display: 'flex', color: '#ffffff', fontSize: size, fontWeight: 700, lineHeight: 1.1, letterSpacing: '-0.01em' }}>{headline}</div>
         {body && (
-          <div style={{ display: 'flex', marginTop: Math.round(size * 0.42), color: 'rgba(255,255,255,0.92)', fontSize: Math.round(width * 0.042), fontWeight: 500, lineHeight: 1.28 }}>
+          <div style={{ display: 'flex', marginTop: Math.round(size * 0.42), color: 'rgba(255,255,255,0.92)', fontSize: bodySize(body, width), fontWeight: 500, lineHeight: 1.28 }}>
             {body}
           </div>
         )}
