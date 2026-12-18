@@ -124,6 +124,7 @@ export function ContentCard(props: ContentCardProps) {
         <CreativePanel
           contentId={item.id}
           format={format}
+          storyScreens={format === 'story' ? parseStoryScreens(item.script).length : 1}
           supported={props.creatives.supported}
           versions={props.creatives.versions}
           readiness={props.creatives.readiness}

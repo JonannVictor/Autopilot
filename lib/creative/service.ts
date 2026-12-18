@@ -70,7 +70,7 @@ type Stage = 'brief' | 'image' | 'compose' | 'storage';
 /** The brief of a recomposition: same visual decisions, the content's current text and the Brand Brain's current logo. */
 export function recomposedBrief(source: CreativeBrief, plan: CreativePlan, from: { id: string; version: number }): CreativeBrief {
   let mode = source.textOverlay.mode;
-  if (plan.frames.length > 1) mode = plan.frames[plan.frames.length - 1].cta ? 'headline_cta' : 'headline';
+  if (plan.framesFromScript) mode = plan.frames[plan.frames.length - 1].cta ? 'headline_cta' : 'headline';
   else if (!plan.overlay.headline) mode = 'none';
   else if (mode === 'none') mode = 'headline';
   else if (mode === 'headline_cta' && !plan.overlay.cta) mode = 'headline';
@@ -82,7 +82,7 @@ export function recomposedBrief(source: CreativeBrief, plan: CreativePlan, from:
       headline: mode === 'none' ? null : plan.overlay.headline,
       cta: mode === 'headline_cta' ? plan.frames[plan.frames.length - 1].cta : null,
     },
-    frames: plan.frames.length > 1 && mode !== 'none' ? plan.frames : undefined,
+    frames: plan.framesFromScript && mode !== 'none' ? plan.frames : undefined,
     logoUsage: plan.logoUrl ? 'corner' : 'none',
     logoSource: plan.logoUrl,
     warnings: [],

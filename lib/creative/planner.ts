@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import type { BrandContext } from '@/lib/ai/types';
 import { createClaimGuard } from '@/lib/content/claims';
-import { parseStoryScreens } from '@/lib/content/story';
+import { isInformativeSingle, parseStoryScreens } from '@/lib/content/story';
 import type { ContentType } from '@/types/domain';
 import { CreativeError } from './errors';
 import { presetForFormat } from './presets';
@@ -54,14 +54,15 @@ function withoutEmoji(value: string | null, fallbacks: string[], code: string): 
  * source_fingerprint, the text on the image is out of date.
  */
 export function creativeFingerprint(content: PlannableContent): string {
-  // A story sequence is composed from its screens, so they are part of the
-  // fingerprint. A legacy single-screen story keeps the old fingerprint:
-  // creatives approved before sequences do not go stale by this change alone.
+  // A story sequence and a single informative screen are composed from their
+  // script text, so it is part of the fingerprint. A legacy short
+  // single-screen story keeps the old fingerprint: creatives approved before
+  // these formats do not go stale by this change alone.
   const screens = content.format === 'story' ? parseStoryScreens(content.script) : [];
-  const key =
-    screens.length > 1
-      ? JSON.stringify([content.format, clean(content.title), clean(content.cta), screens.map(clean)])
-      : JSON.stringify([content.format, clean(content.title), clean(content.cta)]);
+  const fromScript = screens.length > 1 || (content.format === 'story' && isInformativeSingle(content.script));
+  const key = fromScript
+    ? JSON.stringify([content.format, clean(content.title), clean(content.cta), screens.map(clean)])
+    : JSON.stringify([content.format, clean(content.title), clean(content.cta)]);
   return createHash('sha256').update(key).digest('hex').slice(0, 32);
 }
 
@@ -89,17 +90,20 @@ export function planCreative(content: PlannableContent, context: BrandContext): 
     cta = null;
     fallbacks.push('cta_too_long');
   }
-  // A CTA alone (no headline) is not an overlay this engine draws.
-  if (!headline) cta = null;
+  // A CTA alone (no headline) is not an overlay this engine draws. Story
+  // frames gate their CTA pill on the frame headline below instead.
+  if (!headline && content.format !== 'story') cta = null;
 
-  // Story sequence: one frame per screen over the same base image. The first
-  // line of a screen is its headline, the rest is the body; the CTA pill
-  // closes the sequence (last frame only). Each screen passes the same
-  // claims/length checks as a headline — a screen that fails loses its text
-  // (fallback recorded), never the sequence.
+  // Story sequence: one frame per screen over the same base image. A single
+  // informative screen is one such frame. The first line of a screen is its
+  // headline, the rest is the body; the CTA pill closes the story (last
+  // frame only). Each screen passes the same claims/length checks as a
+  // headline — a screen that fails loses its text (fallback recorded), never
+  // the sequence. A legacy short single screen keeps the title overlay.
   const screens = content.format === 'story' ? parseStoryScreens(content.script) : [];
+  const framesFromScript = screens.length > 1 || (content.format === 'story' && isInformativeSingle(content.script));
   let frames: OverlayText[];
-  if (screens.length > 1) {
+  if (framesFromScript) {
     frames = screens.map((screen, index) => {
       const [first, ...rest] = screen.split('\n');
       let frameHeadline: string | null = withoutEmoji(clean(first) || null, fallbacks, 'headline_emoji_removed');
@@ -124,6 +128,7 @@ export function planCreative(content: PlannableContent, context: BrandContext): 
     headline = frames[0].headline;
     cta = frames[frames.length - 1].cta;
   } else {
+    if (!headline) cta = null;
     frames = [{ headline, body: null, cta }];
   }
 
@@ -141,6 +146,7 @@ export function planCreative(content: PlannableContent, context: BrandContext): 
     aspectRatio: preset.aspectRatio,
     overlay: frames[0],
     frames,
+    framesFromScript,
     brandColors,
     logoUrl,
     fallbacks,

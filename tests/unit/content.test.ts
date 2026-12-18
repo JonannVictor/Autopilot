@@ -83,14 +83,14 @@ const NOW = new Date('2026-09-30T15:00:00Z'); // 30/09 in São Paulo
 const WORDS = ['protetor', 'hidratante', 'acne', 'manchas', 'poros', 'colageno', 'sono', 'agua', 'vitamina', 'esfoliacao', 'serum', 'mascara'];
 const AUDIENCES = ['iniciantes', 'verao', 'inverno', 'noite', 'manha', 'trabalho', 'academia', 'viagem', 'gestantes', 'noivas', 'atletas', 'estudantes'];
 
-type PromptSlot = { slot: number; format: string; pillar: string; date: string; suggestedService: string | null };
+type PromptSlot = { slot: number; format: string; storyFormat?: string; pillar: string; date: string; suggestedService: string | null };
 
 function slotsFromPrompt(prompt: string): PromptSlot[] {
   return JSON.parse(prompt.match(/<slots>\n([\s\S]*?)\n<\/slots>/)![1]);
 }
 
-/** A valid, distinct piece for a slot. */
-function piece(slot: { slot: number; format: string }, overrides: Partial<ContentModelPiece> = {}): ContentModelPiece {
+/** A valid, distinct piece for a slot (stories in the slot's story format). */
+function piece(slot: { slot: number; format: string; storyFormat?: string }, overrides: Partial<ContentModelPiece> = {}): ContentModelPiece {
   const w = WORDS[(slot.slot - 1) % WORDS.length];
   const a = AUDIENCES[(slot.slot - 1) % AUDIENCES.length];
   return {
@@ -105,7 +105,9 @@ function piece(slot: { slot: number; format: string }, overrides: Partial<Conten
       slot.format === 'post'
         ? ''
         : slot.format === 'story'
-          ? `Quem cuida de ${w} conhece essa situação.\n---\nO ponto que muda o resultado é organizar ${w} antes de divulgar.\n---\nComo está ${w} aí hoje? Responde ao story ou chama no Direct.`
+          ? slot.storyFormat === 'single'
+            ? `Cuidar de ${w} sem organização consome o dia.\nO ponto que muda o resultado é organizar ${w} antes de divulgar.\nMenos retrabalho, mais tempo pro cliente.\nComo está ${w} aí hoje? Responde ao story ou chama no Direct.`
+            : `Quem cuida de ${w} conhece essa situação.\n---\nO ponto que muda o resultado é organizar ${w} antes de divulgar.\n---\nComo está ${w} aí hoje? Responde ao story ou chama no Direct.`
           : `Cena 1 (0-3s): abertura sobre ${w} | Fala: olha isso | Texto na tela: ${w}`,
     cta: 'Comente sua dúvida',
     visualBrief: 'Foto clara, luz natural.',
@@ -130,7 +132,16 @@ function fakeAI(respond: (slots: PromptSlot[], call: number) => unknown = (slots
 }
 
 function slot(index: number, format: ContentSlot['format'], pillar = 'Educação', overrides: Partial<ContentSlot> = {}): ContentSlot {
-  return { index, format, pillar, plannedDate: addDays('2026-09-30', index - 1), suggestedTopic: null, suggestedService: null, ...overrides };
+  return {
+    index,
+    format,
+    storyFormat: format === 'story' ? 'sequence' : null,
+    pillar,
+    plannedDate: addDays('2026-09-30', index - 1),
+    suggestedTopic: null,
+    suggestedService: null,
+    ...overrides,
+  };
 }
 
 function history(overrides: Partial<ContentHistoryEntry> & Pick<ContentHistoryEntry, 'title'>): ContentHistoryEntry {
@@ -538,7 +549,7 @@ describe('writeContent', () => {
 
   it('a group can only fill its own slots', async () => {
     // Every call answers for every slot of the batch: only its own group's are taken.
-    const { ai } = fakeAI(() => ({ items: plan.slots.map((s) => piece({ slot: s.index, format: s.format })) }));
+    const { ai } = fakeAI(() => ({ items: plan.slots.map((s) => piece({ slot: s.index, format: s.format, storyFormat: s.storyFormat ?? undefined })) }));
     const written = await writeContent({ ...inputs, slots: plan.slots }, { ai });
     expect(written.drafts.map((d) => d.slot)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
@@ -604,6 +615,7 @@ describe('regenerateContentDraft', () => {
   const item = {
     ...history({ id: 'c1', title: 'Guia de protetor para iniciantes', topic: 'protetor para iniciantes', format: 'reel', pillar: 'Conversão', plannedDate: '2026-10-02' }),
     format: 'reel' as const,
+    storyFormat: null,
     pillar: 'Conversão',
     serviceName: 'Drenagem Linfática',
   };
@@ -767,5 +779,72 @@ describe('validateContentBatch: story sequence format', () => {
     const { drafts, dropped } = validateContentBatch([piece({ slot: 1, format: 'story' }, { script: valid })], validation(storySlots));
     expect(drafts).toHaveLength(1);
     expect(dropped.repeated).toBe(0);
+  });
+});
+
+describe('mixed story formats: planner, validation, regeneration', () => {
+  const single =
+    'Agendamento manual consome teu dia inteiro.\nCom agendamento online, o cliente escolhe o horário sozinho e tu só confirma.\nMenos mensagem trocada, menos horário perdido.\nHoje tu agenda como? Responde ao story ou chama no Direct.';
+  const sequence =
+    'Quem agenda pelo WhatsApp conhece essa correria.\n---\nCom agendamento online, o cliente escolhe o horário sozinho e tu só confirma.\n---\nHoje tu agenda como? Responde ao story ou chama no Direct.';
+
+  it('planner alternates story formats in batch order; posts and reels have none', () => {
+    const window = { start: '2026-09-30', end: '2026-10-06', days: 7 };
+    const slots = planBatch({ window, frequency: { posts: 3, stories: 4, reels: 1 }, pillars: STRATEGY.pillars, cycle: [], services: context().services });
+    const stories = slots.filter((s) => s.format === 'story');
+    expect(stories.map((s) => s.storyFormat)).toEqual(['sequence', 'single', 'sequence', 'single']);
+    expect(slots.filter((s) => s.format !== 'story').every((s) => s.storyFormat === null)).toBe(true);
+  });
+
+  it('validation keeps each story in its slot format and drops the other format', () => {
+    const slots = [
+      slot(1, 'story', 'Educação', { storyFormat: 'sequence' }),
+      slot(2, 'story', 'Bastidores', { storyFormat: 'single' }),
+      slot(3, 'story', 'Conversão', { storyFormat: 'sequence' }),
+      slot(4, 'story', 'Educação', { storyFormat: 'single' }),
+    ];
+    const { drafts, dropped } = validateContentBatch(
+      [
+        piece({ slot: 1, format: 'story' }, { script: sequence }),
+        piece({ slot: 2, format: 'story' }, { script: single }),
+        // Single-screen script in a sequence slot, and a lone generic question in a single slot: both dropped.
+        piece({ slot: 3, format: 'story' }, { script: single }),
+        piece({ slot: 4, format: 'story' }, { script: 'Qual tarefa tua ferramenta atual não atende? Responde ao story.' }),
+      ],
+      validation(slots),
+    );
+    expect(drafts.map((d) => [d.slot, d.storyFormat])).toEqual([
+      [1, 'sequence'],
+      [2, 'single'],
+    ]);
+    expect(drafts[1].script).toBe(single);
+    expect(dropped.incomplete).toBe(2);
+  });
+
+  it('regeneration keeps the slot story format (single stays single, sequence stays sequence)', async () => {
+    const inputs = { context: context(), strategy: STRATEGY, history: [], inactiveServices: INACTIVE };
+    const base = {
+      ...history({ id: 's1', title: 'Guia antigo de agendamento', topic: 'agendamento antigo', format: 'story', pillar: 'Educação', plannedDate: '2026-10-02' }),
+      format: 'story' as const,
+      pillar: 'Educação',
+      serviceName: null,
+    };
+
+    const singleAI = fakeAI((slots) => ({
+      items: slots.map((s) => piece({ slot: s.slot, format: s.format }, { title: 'Novo gancho de agendamento', topic: 'agendamento no dia a dia', script: single })),
+    }));
+    const singleDraft = await regenerateContentDraft({ ...inputs, item: { ...base, storyFormat: 'single' as const } }, { ai: singleAI.ai });
+    expect(singleDraft.storyFormat).toBe('single');
+    expect(singleDraft.script).toBe(single);
+    const singleRequest = singleAI.provider.generateStructured.mock.calls[0][0] as unknown as { prompt: string };
+    expect(slotsFromPrompt(singleRequest.prompt)[0]).toMatchObject({ format: 'story', storyFormat: 'single' });
+
+    const sequenceAI = fakeAI((slots) => ({
+      items: slots.map((s) => piece({ slot: s.slot, format: s.format }, { title: 'Outro gancho de agendamento', topic: 'rotina de agendamento', script: sequence })),
+    }));
+    const sequenceDraft = await regenerateContentDraft({ ...inputs, item: { ...base, storyFormat: 'sequence' as const } }, { ai: sequenceAI.ai });
+    expect(sequenceDraft.storyFormat).toBe('sequence');
+    const sequenceRequest = sequenceAI.provider.generateStructured.mock.calls[0][0] as unknown as { prompt: string };
+    expect(slotsFromPrompt(sequenceRequest.prompt)[0]).toMatchObject({ format: 'story', storyFormat: 'sequence' });
   });
 });

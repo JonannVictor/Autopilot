@@ -17,6 +17,7 @@ import { CONTENT_ERROR_MESSAGES, contentErrorCode } from '@/lib/content/errors';
 import { contentErrorResponse, ndjsonStream } from '@/lib/content/http';
 import { loadContentInputs, type LoadedContentInputs } from '@/lib/content/inputs';
 import { getContentItem, replaceContentDraft } from '@/lib/content/repository';
+import { storyFormatOfScript } from '@/lib/content/story';
 import type { ContentItem } from '@/lib/content/types';
 import { RecordNotWritableError } from '@/lib/brand/repository';
 import { getCurrentOrganization } from '@/lib/organization/current';
@@ -91,6 +92,10 @@ export async function POST(request: NextRequest) {
           item: {
             id: target.id,
             format: target.format as ContentFormat,
+            // The slot's story format: recorded at generation; older drafts
+            // derive it from the current script (3 screens = sequence, else
+            // single informative screen).
+            storyFormat: target.format === 'story' ? (target.generation?.storyFormat ?? storyFormatOfScript(target.script)) : null,
             pillar,
             topic: target.topic,
             title: target.title,
