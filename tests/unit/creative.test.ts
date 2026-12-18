@@ -347,6 +347,13 @@ describe('creative planner', () => {
     expect(bare.fallbacks).toEqual(['brand_colors_missing', 'logo_missing']);
 
     expect(plan({ title: 'x'.repeat(91) }).fallbacks).toContain('headline_too_long');
+    // A long title with sentences is split headline/body, never dropped.
+    const long = plan({
+      title: 'Uma landing page apresenta uma oferta com um objetivo definido. Antes de montar a página, é preciso saber qual ação o visitante deve realizar.',
+    });
+    expect(long.overlay.headline).toBe('Uma landing page apresenta uma oferta com um objetivo definido.');
+    expect(long.overlay.body).toBe('Antes de montar a página, é preciso saber qual ação o visitante deve realizar.');
+    expect(long.fallbacks).toContain('headline_split');
     expect(plan({ cta: 'y'.repeat(49) }).overlay.cta).toBeNull();
     const emoji = plan({ title: 'Pele bonita ✨ começa hoje' });
     expect(emoji.overlay.headline).toBe('Pele bonita começa hoje');
@@ -964,6 +971,23 @@ describe('story sequence creative', () => {
       { headline: 'Hoje tu agenda como? Responde ao story.', body: null, cta: 'Chama no Direct' },
     ]);
     expect(result.overlay).toEqual(result.frames[0]);
+  });
+
+  it('a screen written as one long paragraph keeps its text: first sentence is the headline, the rest the body', () => {
+    const script = [
+      'Uma landing page apresenta uma oferta ou serviço com um objetivo definido. Antes de escolher as informações da página, é preciso saber qual ação o visitante deve realizar.',
+      'A chamada principal precisa deixar claro o que acontece depois do clique. Quando o próximo passo não está definido, a página pode reunir informações sem indicar o caminho para avançar.',
+      'Com a ação definida, título, descrição e botão passam a trabalhar na mesma direção. Assim, o visitante entende o que a empresa oferece e sabe como seguir.',
+    ].join('\n---\n');
+    const result = planCreative({ ...storyContent, script }, context());
+    expect(result.frames.map((frame) => frame.headline)).toEqual([
+      'Uma landing page apresenta uma oferta ou serviço com um objetivo definido.',
+      'A chamada principal precisa deixar claro o que acontece depois do clique.',
+      'Com a ação definida, título, descrição e botão passam a trabalhar na mesma direção.',
+    ]);
+    expect(result.frames.every((frame) => frame.body)).toBe(true);
+    expect(result.fallbacks).toContain('headline_split');
+    expect(result.fallbacks).not.toContain('headline_too_long');
   });
 
   it('a screen with an unsupported claim loses its text, never the sequence', () => {
