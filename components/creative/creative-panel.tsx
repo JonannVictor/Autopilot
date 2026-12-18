@@ -13,6 +13,7 @@ import { useRouter } from 'next/navigation';
 import { useActionState, useEffect, useState } from 'react';
 import { approveCreativeAction, chooseCreativeAction, reopenCreativeAction } from '@/app/(app)/content/creative-actions';
 import { FormAlert } from '@/components/auth/form-parts';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { formatDateTime } from '@/components/strategy/strategy-view';
 import { initialFormState, type FormState } from '@/lib/auth/form-state';
 import { creativeErrorMessage, fallbackLabel } from '@/lib/creative/errors';
@@ -78,6 +79,9 @@ export function CreativePanel({ contentId, format, storyScreens = 1, supported, 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  // Generation that creates new images (and costs) waits for confirmation:
+  // a stray click on "Regenerar" must not spend money on its own.
+  const [confirming, setConfirming] = useState<{ quality: CreativeQuality; sourceCreativeId: string | null; title: string; message: string } | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   // Once the version the user started is finished in the page data, the server state takes over.
@@ -270,7 +274,16 @@ export function CreativePanel({ contentId, format, storyScreens = 1, supported, 
               <button
                 type="button"
                 className="btn small"
-                onClick={() => start('standard', selected.id)}
+                onClick={() =>
+                  storyScreens > 1
+                    ? setConfirming({
+                        quality: 'standard',
+                        sourceCreativeId: selected.id,
+                        title: 'Recompor gerando imagens novas?',
+                        message: `A sequência tem ${storyScreens} telas, então recompor gera uma imagem nova para cada tela e tem custo de geração. A versão atual continua no histórico.`,
+                      })
+                    : void start('standard', selected.id)
+                }
                 disabled={busy}
                 title={
                   storyScreens > 1
@@ -287,10 +300,35 @@ export function CreativePanel({ contentId, format, storyScreens = 1, supported, 
 
       {canGenerate && (selected || generatingId) && (
         <div className="action-row creative-regenerate">
-          <button type="button" className="btn small" onClick={() => start('standard')} disabled={busy}>
+          <button
+            type="button"
+            className="btn small"
+            onClick={() =>
+              setConfirming({
+                quality: 'standard',
+                sourceCreativeId: null,
+                title: 'Regenerar o criativo?',
+                message: `Isso gera ${storyScreens > 1 ? `${storyScreens} imagens novas, uma para cada tela` : 'uma imagem nova'} e tem custo de geração${selected?.costUsd ? ` (a versão atual custou ${formatCost(selected.costUsd)})` : ''}. A versão atual continua no histórico.`,
+              })
+            }
+            disabled={busy}
+          >
             <RefreshCw size={14} aria-hidden /> Regenerar
           </button>
-          <button type="button" className="btn small ghost" onClick={() => start('high')} disabled={busy} title="Usa o modelo de maior qualidade (mais lento).">
+          <button
+            type="button"
+            className="btn small ghost"
+            onClick={() =>
+              setConfirming({
+                quality: 'high',
+                sourceCreativeId: null,
+                title: 'Gerar em alta qualidade?',
+                message: `Isso gera ${storyScreens > 1 ? `${storyScreens} imagens novas, uma para cada tela` : 'uma imagem nova'} com o modelo de maior qualidade (mais lento e mais caro). A versão atual continua no histórico.`,
+              })
+            }
+            disabled={busy}
+            title="Usa o modelo de maior qualidade (mais lento)."
+          >
             <Sparkles size={14} aria-hidden /> Alta qualidade
           </button>
         </div>
@@ -331,6 +369,21 @@ export function CreativePanel({ contentId, format, storyScreens = 1, supported, 
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirming !== null}
+        title={confirming?.title ?? ''}
+        message={confirming?.message}
+        confirmLabel="Gerar"
+        pending={starting}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          if (!confirming) return;
+          const { quality, sourceCreativeId } = confirming;
+          setConfirming(null);
+          void start(quality, sourceCreativeId);
+        }}
+      />
 
       <ReadinessList readiness={readiness} />
     </section>
