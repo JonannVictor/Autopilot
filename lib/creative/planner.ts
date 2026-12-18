@@ -94,8 +94,8 @@ export function planCreative(content: PlannableContent, context: BrandContext): 
   // frames gate their CTA pill on the frame headline below instead.
   if (!headline && content.format !== 'story') cta = null;
 
-  // Story sequence: one frame per screen over the same base image. A single
-  // informative screen is one such frame. The first line of a screen is its
+  // Story sequence: one frame per screen, each with its own generated image.
+  // A single informative screen is one such frame. The first line of a screen
   // headline, the rest is the body; the CTA pill closes the story (last
   // frame only). Each screen passes the same claims/length checks as a
   // headline — a screen that fails loses its text (fallback recorded), never

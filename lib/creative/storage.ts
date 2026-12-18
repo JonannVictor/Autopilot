@@ -3,6 +3,8 @@
 //   {organization_id}/{content_id}/v{version}-{creative_id}.jpg          final
 //   {organization_id}/{content_id}/v{version}-{creative_id}-base.jpg     without text/logo
 //   {organization_id}/{content_id}/v{version}-{creative_id}-preview.jpg  list preview
+// A story sequence derives the other screens from these paths ("-f2"/"-f3"
+// finals and previews, "-base-f2"/"-base-f3" bases; see frames.ts).
 // The database checks the final and base paths against the row
 // (content_creatives_storage_path). Only the backend writes files (no user
 // policy for writes); users read them through signed URLs created with their
@@ -19,13 +21,14 @@ export const SIGNED_URL_TTL_SECONDS = 60 * 60;
 
 export type CreativePaths = { final: string; base: string; preview: string };
 
-export { framePathOf } from './frames';
-import { framePathOf } from './frames';
+export { baseFramePathOf, framePathOf } from './frames';
+import { baseFramePathOf, framePathOf } from './frames';
 
-/** Every file path of a version with `frameCount` frames (finals + previews + base). */
+/** Every file path of a version with `frameCount` frames (bases + finals + previews). */
 export function creativeFilePaths(paths: CreativePaths, frameCount: number): string[] {
-  const finals = Array.from({ length: Math.max(1, frameCount) }, (_, index) => framePathOf(paths.final, index));
-  return [paths.base, ...finals, ...finals.map(previewPathOf)];
+  const indexes = Array.from({ length: Math.max(1, frameCount) }, (_, index) => index);
+  const finals = indexes.map((index) => framePathOf(paths.final, index));
+  return [...indexes.map((index) => baseFramePathOf(paths.base, index)), ...finals, ...finals.map(previewPathOf)];
 }
 
 export function creativePaths({ organizationId, contentId, version, id }: { organizationId: string; contentId: string; version: number; id: string }): CreativePaths {
@@ -38,13 +41,13 @@ export function previewPathOf(finalPath: string): string {
   return finalPath.replace(/\.jpg$/, '-preview.jpg');
 }
 
-export type CreativeFiles = { base: Buffer; finals: Buffer[]; previews: Buffer[] };
+export type CreativeFiles = { bases: Buffer[]; finals: Buffer[]; previews: Buffer[] };
 
 /** Uploads every file of a version; on any failure removes what was uploaded and rethrows. */
 export async function uploadCreativeFiles(admin: Client, paths: CreativePaths, files: CreativeFiles): Promise<void> {
   const bucket = admin.storage.from(CREATIVES_BUCKET);
   const entries: [string, Buffer][] = [
-    [paths.base, files.base],
+    ...files.bases.map((file, index): [string, Buffer] => [baseFramePathOf(paths.base, index), file]),
     ...files.finals.map((file, index): [string, Buffer] => [framePathOf(paths.final, index), file]),
     ...files.previews.map((file, index): [string, Buffer] => [previewPathOf(framePathOf(paths.final, index)), file]),
   ];

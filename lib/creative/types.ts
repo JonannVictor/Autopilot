@@ -42,7 +42,7 @@ export type CreativePlan = {
   overlay: OverlayText;
   /**
    * One overlay per frame: 3 for a story sequence (context, value, question
-   * + CTA — same base image, one text per screen), 1 for everything else.
+   * + CTA — one generated image per screen), 1 for everything else.
    */
   frames: OverlayText[];
   /**
@@ -60,6 +60,9 @@ export type CreativePlan = {
   /** Fingerprint of the content text the creative is composed with. */
   fingerprint: string;
 };
+
+/** Visual direction of one screen of a story sequence (its own generated image). */
+export type FrameScene = { visualConcept: string; subject: string; environment: string; composition: string };
 
 /** The validated visual brief (content_creatives.brief). */
 export type CreativeBrief = {
@@ -85,6 +88,14 @@ export type CreativeBrief = {
    * before sequences: those creatives have the single frame of textOverlay).
    */
   frames?: OverlayText[];
+  /**
+   * Visual direction of every screen of a story sequence, in order: each
+   * screen gets its own generated image (different scene, same style,
+   * palette, mood and lighting as the brief). Absent in briefs written
+   * before per-screen images (those sequences shared one base image) and
+   * in single-frame briefs.
+   */
+  frameScenes?: FrameScene[];
   typographyGuidance: string;
   logoUsage: 'corner' | 'none';
   /**

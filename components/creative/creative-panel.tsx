@@ -20,6 +20,7 @@ import { presetForFormat } from '@/lib/creative/presets';
 import type { PublishingReadiness } from '@/lib/creative/readiness';
 import type { CreativeQuality, CreativeView } from '@/lib/creative/types';
 import { readCreativeState, startCreative } from './creative-client';
+import { FrameCarousel } from './frame-carousel';
 
 const POLL_MS = 3000;
 
@@ -184,19 +185,8 @@ export function CreativePanel({ contentId, format, storyScreens = 1, supported, 
           </div>
         ) : selected.previewUrl ? (
           selected.frames.length > 1 ? (
-            // Story sequence: the 3 screens side by side, in publish order.
-            <div className="creative-sequence">
-              {selected.frames.map((frame, index) => (
-                <figure key={index} className="creative-screen">
-                  <a href={frame.imageUrl ?? frame.previewUrl ?? '#'} target="_blank" rel="noopener noreferrer" className="creative-image" title={`Abrir a tela ${index + 1} em tamanho real`}>
-                    {/* Signed URL of a private bucket: served as is (no image optimizer). */}
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={frame.previewUrl ?? ''} alt={`Criativo v${selected.version}, tela ${index + 1} de ${selected.frames.length}`} loading="lazy" decoding="async" />
-                  </a>
-                  <figcaption>Tela {index + 1}</figcaption>
-                </figure>
-              ))}
-            </div>
+            // Story sequence: carousel of the screens, in publish order.
+            <FrameCarousel key={selected.id} frames={selected.frames} version={selected.version} />
           ) : (
             <a href={selected.imageUrl ?? selected.previewUrl} target="_blank" rel="noopener noreferrer" className="creative-image" title="Abrir em tamanho real">
               {/* Signed URL of a private bucket: served as is (no image optimizer). */}
@@ -282,7 +272,11 @@ export function CreativePanel({ contentId, format, storyScreens = 1, supported, 
                 className="btn small"
                 onClick={() => start('standard', selected.id)}
                 disabled={busy}
-                title="Aplica o texto atual do conteúdo e a logo atual da marca sobre a mesma imagem, sem gerar outra (sem custo)."
+                title={
+                  storyScreens > 1
+                    ? 'Aplica o texto atual do conteúdo e a logo atual da marca gerando uma imagem nova para cada tela da sequência (tem custo de geração).'
+                    : 'Aplica o texto atual do conteúdo e a logo atual da marca sobre a mesma imagem, sem gerar outra (sem custo).'
+                }
               >
                 <Type size={14} aria-hidden /> {selected.stale ? 'Recompor com o texto atual' : 'Recompor com a logo atual'}
               </button>

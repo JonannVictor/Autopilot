@@ -2,8 +2,8 @@
 // by the planner (plan.ts) in batch order — never random:
 //  - 'sequence': 3 screens (context/hook → value → specific question + CTA),
 //    stored in the content's script separated by a line with only "---". The
-//    Creative Engine renders one frame per screen (same base image, one
-//    overlay per screen) and publishing posts the frames in order.
+//    Creative Engine renders one frame per screen (one generated image and
+//    one overlay per screen) and publishing posts the frames in order.
 //  - 'single': ONE informative screen — a strong headline line, 2–3 lines of
 //    value and a closing reply-CTA line. Never a lone generic question.
 // Legacy stories (a single short screen, no separator) still parse as one

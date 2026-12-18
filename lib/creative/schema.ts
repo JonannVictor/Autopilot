@@ -25,6 +25,18 @@ export const briefModelOutputSchema = z.object({
   /** corner | none */
   logo_usage: z.string(),
   negative_constraints: z.array(z.string()),
+  /**
+   * Story sequence only: one visual direction per screen, in order (a
+   * different scene per screen, same visual family). Empty array otherwise.
+   */
+  frames: z.array(
+    z.object({
+      visual_concept: z.string(),
+      subject: z.string(),
+      environment: z.string(),
+      composition: z.string(),
+    }),
+  ),
 });
 
 export type BriefModelOutput = z.infer<typeof briefModelOutputSchema>;
