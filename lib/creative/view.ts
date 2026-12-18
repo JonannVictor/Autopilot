@@ -10,7 +10,7 @@ import { creativeFingerprint, type PlannableContent } from './planner';
 import { presetForFormat } from './presets';
 import { publishingReadiness, type PublishingReadiness } from './readiness';
 import { isStaleGeneration } from './repository';
-import { previewPathOf, signCreativeUrls } from './storage';
+import { framePathOf, previewPathOf, signCreativeUrls } from './storage';
 import type { Creative, CreativeView } from './types';
 
 export type ContentCreatives = {
@@ -34,7 +34,12 @@ export async function buildCreativeViews(
   const paths: string[] = [];
   for (const item of items) {
     for (const creative of creatives.get(item.id) ?? []) {
-      if (creative.storagePath) paths.push(creative.storagePath, previewPathOf(creative.storagePath));
+      if (!creative.storagePath) continue;
+      const frameCount = creative.brief?.frames?.length ?? 1;
+      for (let index = 0; index < frameCount; index++) {
+        const frame = framePathOf(creative.storagePath, index);
+        paths.push(frame, previewPathOf(frame));
+      }
     }
   }
   const urls = await signCreativeUrls(client, paths);
@@ -66,6 +71,13 @@ export async function buildCreativeViews(
         createdAt: creative.createdAt,
         imageUrl: creative.storagePath ? (urls.get(creative.storagePath) ?? null) : null,
         previewUrl: creative.storagePath ? (urls.get(previewPathOf(creative.storagePath)) ?? null) : null,
+        frames: Array.from({ length: creative.brief?.frames?.length ?? 1 }, (_, index) => {
+          const frame = creative.storagePath ? framePathOf(creative.storagePath, index) : null;
+          return {
+            imageUrl: frame ? (urls.get(frame) ?? null) : null,
+            previewUrl: frame ? (urls.get(previewPathOf(frame)) ?? null) : null,
+          };
+        }),
       };
     });
     const current = (creatives.get(item.id) ?? []).find((creative) => creative.isCurrent) ?? null;

@@ -29,7 +29,7 @@ export type TextPosition = 'top' | 'bottom';
 export const BRIEF_VERSION = 1;
 
 /** Text placed on the image, copied verbatim from the content (never written by a model). */
-export type OverlayText = { headline: string | null; cta: string | null };
+export type OverlayText = { headline: string | null; body: string | null; cta: string | null };
 
 /** What code decides before the model writes the brief. */
 export type CreativePlan = {
@@ -38,8 +38,13 @@ export type CreativePlan = {
   width: number;
   height: number;
   aspectRatio: string;
-  /** Candidate overlay text (verbatim from the content), after the claims check. */
+  /** Candidate overlay text of the first frame (verbatim from the content), after the claims check. */
   overlay: OverlayText;
+  /**
+   * One overlay per frame: 3 for a story sequence (context, value, question
+   * + CTA — same base image, one text per screen), 1 for everything else.
+   */
+  frames: OverlayText[];
   /** Valid hex colors of the Brand Brain (empty: neutral fallback). */
   brandColors: string[];
   /** The Brand Brain logo URL, when there is one. */
@@ -68,6 +73,11 @@ export type CreativeBrief = {
   /** Brand colors to use (subset of the Brand Brain colors); empty = neutral palette. */
   colorPalette: string[];
   textOverlay: { mode: OverlayMode; position: TextPosition; headline: string | null; cta: string | null };
+  /**
+   * Overlay of every frame of a story sequence (absent in briefs written
+   * before sequences: those creatives have the single frame of textOverlay).
+   */
+  frames?: OverlayText[];
   typographyGuidance: string;
   logoUsage: 'corner' | 'none';
   /**
@@ -141,4 +151,6 @@ export type CreativeView = {
   createdAt: string;
   imageUrl: string | null;
   previewUrl: string | null;
+  /** Every frame of the version (1, or the 3 screens of a story sequence), in order. */
+  frames: { imageUrl: string | null; previewUrl: string | null }[];
 };

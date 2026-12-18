@@ -181,11 +181,27 @@ export function CreativePanel({ contentId, format, supported, versions, readines
             )}
           </div>
         ) : selected.previewUrl ? (
-          <a href={selected.imageUrl ?? selected.previewUrl} target="_blank" rel="noopener noreferrer" className="creative-image" title="Abrir em tamanho real">
-            {/* Signed URL of a private bucket: served as is (no image optimizer). */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={selected.previewUrl} alt={`Criativo v${selected.version}`} width={selected.width ?? undefined} height={selected.height ?? undefined} loading="lazy" decoding="async" />
-          </a>
+          selected.frames.length > 1 ? (
+            // Story sequence: the 3 screens side by side, in publish order.
+            <div className="creative-sequence">
+              {selected.frames.map((frame, index) => (
+                <figure key={index} className="creative-screen">
+                  <a href={frame.imageUrl ?? frame.previewUrl ?? '#'} target="_blank" rel="noopener noreferrer" className="creative-image" title={`Abrir a tela ${index + 1} em tamanho real`}>
+                    {/* Signed URL of a private bucket: served as is (no image optimizer). */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={frame.previewUrl ?? ''} alt={`Criativo v${selected.version}, tela ${index + 1} de ${selected.frames.length}`} loading="lazy" decoding="async" />
+                  </a>
+                  <figcaption>Tela {index + 1}</figcaption>
+                </figure>
+              ))}
+            </div>
+          ) : (
+            <a href={selected.imageUrl ?? selected.previewUrl} target="_blank" rel="noopener noreferrer" className="creative-image" title="Abrir em tamanho real">
+              {/* Signed URL of a private bucket: served as is (no image optimizer). */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={selected.previewUrl} alt={`Criativo v${selected.version}`} width={selected.width ?? undefined} height={selected.height ?? undefined} loading="lazy" decoding="async" />
+            </a>
+          )
         ) : (
           <div className="creative-empty">
             <ImageIcon size={22} aria-hidden />

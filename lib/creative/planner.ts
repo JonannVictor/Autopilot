@@ -12,16 +12,17 @@
 import { createHash } from 'node:crypto';
 import type { BrandContext } from '@/lib/ai/types';
 import { createClaimGuard } from '@/lib/content/claims';
+import { parseStoryScreens } from '@/lib/content/story';
 import type { ContentType } from '@/types/domain';
 import { CreativeError } from './errors';
 import { presetForFormat } from './presets';
-import type { CreativePlan } from './types';
+import type { CreativePlan, OverlayText } from './types';
 
 /** What the planner reads of a content item. */
-export type PlannableContent = { format: ContentType | string; title: string; cta: string | null };
+export type PlannableContent = { format: ContentType | string; title: string; cta: string | null; script?: string | null };
 
 /** Longest text that still reads on a phone screen. */
-export const OVERLAY_LIMITS = { headline: 90, cta: 48 } as const;
+export const OVERLAY_LIMITS = { headline: 90, body: 200, cta: 48 } as const;
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -53,7 +54,14 @@ function withoutEmoji(value: string | null, fallbacks: string[], code: string): 
  * source_fingerprint, the text on the image is out of date.
  */
 export function creativeFingerprint(content: PlannableContent): string {
-  const key = JSON.stringify([content.format, clean(content.title), clean(content.cta)]);
+  // A story sequence is composed from its screens, so they are part of the
+  // fingerprint. A legacy single-screen story keeps the old fingerprint:
+  // creatives approved before sequences do not go stale by this change alone.
+  const screens = content.format === 'story' ? parseStoryScreens(content.script) : [];
+  const key =
+    screens.length > 1
+      ? JSON.stringify([content.format, clean(content.title), clean(content.cta), screens.map(clean)])
+      : JSON.stringify([content.format, clean(content.title), clean(content.cta)]);
   return createHash('sha256').update(key).digest('hex').slice(0, 32);
 }
 
@@ -84,6 +92,41 @@ export function planCreative(content: PlannableContent, context: BrandContext): 
   // A CTA alone (no headline) is not an overlay this engine draws.
   if (!headline) cta = null;
 
+  // Story sequence: one frame per screen over the same base image. The first
+  // line of a screen is its headline, the rest is the body; the CTA pill
+  // closes the sequence (last frame only). Each screen passes the same
+  // claims/length checks as a headline — a screen that fails loses its text
+  // (fallback recorded), never the sequence.
+  const screens = content.format === 'story' ? parseStoryScreens(content.script) : [];
+  let frames: OverlayText[];
+  if (screens.length > 1) {
+    frames = screens.map((screen, index) => {
+      const [first, ...rest] = screen.split('\n');
+      let frameHeadline: string | null = withoutEmoji(clean(first) || null, fallbacks, 'headline_emoji_removed');
+      if (frameHeadline && guard.unsupported(frameHeadline).length > 0) {
+        frameHeadline = null;
+        fallbacks.push('headline_claim_removed');
+      } else if (frameHeadline && frameHeadline.length > OVERLAY_LIMITS.headline) {
+        frameHeadline = null;
+        fallbacks.push('headline_too_long');
+      }
+      let body: string | null = withoutEmoji(clean(rest.join(' ')) || null, fallbacks, 'body_emoji_removed');
+      if (body && guard.unsupported(body).length > 0) {
+        body = null;
+        fallbacks.push('body_claim_removed');
+      } else if (body && body.length > OVERLAY_LIMITS.body) {
+        body = null;
+        fallbacks.push('body_too_long');
+      }
+      if (!frameHeadline) body = null;
+      return { headline: frameHeadline, body, cta: index === screens.length - 1 && frameHeadline ? cta : null };
+    });
+    headline = frames[0].headline;
+    cta = frames[frames.length - 1].cta;
+  } else {
+    frames = [{ headline, body: null, cta }];
+  }
+
   const brandColors = validBrandColors(context.brand.visualIdentity.colors);
   if (brandColors.length === 0) fallbacks.push('brand_colors_missing');
 
@@ -96,7 +139,8 @@ export function planCreative(content: PlannableContent, context: BrandContext): 
     width: preset.width,
     height: preset.height,
     aspectRatio: preset.aspectRatio,
-    overlay: { headline, cta },
+    overlay: frames[0],
+    frames,
     brandColors,
     logoUrl,
     fallbacks,

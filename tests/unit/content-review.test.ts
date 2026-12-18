@@ -299,3 +299,36 @@ describe('calendar view', () => {
     expect(ids({ format: 'post', pillar: 'Educação', status: 'approved' })).toEqual([]);
   });
 });
+
+describe('parseContentEditForm story sequence', () => {
+  const fields = {
+    content_id: ID,
+    title: 'Gancho',
+    topic: 'Tema',
+    concept: 'Ideia.',
+    objective: 'engagement',
+    pillar: 'Educação',
+    service_id: '',
+    planned_date: '',
+    caption: '',
+    cta: '',
+    visual_brief: '',
+  };
+  const options = { format: 'story' as const, pillars: ['Educação'], serviceIds: [] };
+  const valid = 'Contexto da dor.\n---\nInformação de valor.\n---\nE aí, responde ao story?';
+
+  it('accepts a valid 3-screen sequence and a legacy single screen', () => {
+    expect(parseContentEditForm(form({ ...fields, script: valid }), options).ok).toBe(true);
+    expect(parseContentEditForm(form({ ...fields, script: 'Pergunta antiga? Responde ao story.' }), options).ok).toBe(true);
+  });
+
+  it('rejects a broken sequence with a helpful error', () => {
+    const broken = parseContentEditForm(form({ ...fields, script: 'Contexto.\n---\nValor.' }), options);
+    expect(broken).toMatchObject({ ok: false, fieldErrors: { script: expect.stringContaining('3 telas') } });
+    const sticker = parseContentEditForm(
+      form({ ...fields, script: 'Contexto.\n---\nValor.\n---\nResponde na enquete.' }),
+      options,
+    );
+    expect(sticker).toMatchObject({ ok: false, fieldErrors: { script: expect.stringContaining('enquete') } });
+  });
+});

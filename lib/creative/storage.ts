@@ -19,6 +19,15 @@ export const SIGNED_URL_TTL_SECONDS = 60 * 60;
 
 export type CreativePaths = { final: string; base: string; preview: string };
 
+export { framePathOf } from './frames';
+import { framePathOf } from './frames';
+
+/** Every file path of a version with `frameCount` frames (finals + previews + base). */
+export function creativeFilePaths(paths: CreativePaths, frameCount: number): string[] {
+  const finals = Array.from({ length: Math.max(1, frameCount) }, (_, index) => framePathOf(paths.final, index));
+  return [paths.base, ...finals, ...finals.map(previewPathOf)];
+}
+
 export function creativePaths({ organizationId, contentId, version, id }: { organizationId: string; contentId: string; version: number; id: string }): CreativePaths {
   const stem = `${organizationId}/${contentId}/v${version}-${id}`;
   return { final: `${stem}.jpg`, base: `${stem}-base.jpg`, preview: `${stem}-preview.jpg` };
@@ -29,15 +38,22 @@ export function previewPathOf(finalPath: string): string {
   return finalPath.replace(/\.jpg$/, '-preview.jpg');
 }
 
-/** Uploads the three files; on any failure removes what was uploaded and rethrows. */
-export async function uploadCreativeFiles(admin: Client, paths: CreativePaths, files: { final: Buffer; base: Buffer; preview: Buffer }): Promise<void> {
+export type CreativeFiles = { base: Buffer; finals: Buffer[]; previews: Buffer[] };
+
+/** Uploads every file of a version; on any failure removes what was uploaded and rethrows. */
+export async function uploadCreativeFiles(admin: Client, paths: CreativePaths, files: CreativeFiles): Promise<void> {
   const bucket = admin.storage.from(CREATIVES_BUCKET);
+  const entries: [string, Buffer][] = [
+    [paths.base, files.base],
+    ...files.finals.map((file, index): [string, Buffer] => [framePathOf(paths.final, index), file]),
+    ...files.previews.map((file, index): [string, Buffer] => [previewPathOf(framePathOf(paths.final, index)), file]),
+  ];
   const uploaded: string[] = [];
   try {
-    for (const key of ['base', 'final', 'preview'] as const) {
-      const { error } = await bucket.upload(paths[key], files[key], { contentType: 'image/jpeg', upsert: false, cacheControl: '31536000' });
+    for (const [path, file] of entries) {
+      const { error } = await bucket.upload(path, file, { contentType: 'image/jpeg', upsert: false, cacheControl: '31536000' });
       if (error) throw error;
-      uploaded.push(paths[key]);
+      uploaded.push(path);
     }
   } catch (error) {
     if (uploaded.length > 0) await bucket.remove(uploaded).catch(() => undefined);

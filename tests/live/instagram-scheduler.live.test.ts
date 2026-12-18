@@ -140,7 +140,7 @@ describe.skipIf(!enabled)('LIVE: the scheduler publishes a real story', () => {
       const jpeg = await sharp(Buffer.from(svg)).jpeg({ quality: 88 }).toBuffer();
       const generating = await insertGeneratingCreative(admin, { organizationId: org.id, contentId: item.id, preset: 'story', createdBy: a.user.id });
       const paths = creativePaths({ organizationId: org.id, contentId: item.id, version: generating.version, id: generating.id });
-      await uploadCreativeFiles(admin, paths, { final: jpeg, base: jpeg, preview: jpeg });
+      await uploadCreativeFiles(admin, paths, { base: jpeg, finals: [jpeg], previews: [jpeg] });
       const completed = await completeCreative(admin, generating, {
         storagePath: paths.final,
         baseStoragePath: paths.base,

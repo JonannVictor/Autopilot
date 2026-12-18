@@ -14,6 +14,7 @@
 //    background renewal).
 // Tokens only exist decrypted in memory, inside these functions.
 
+import { briefFrameCount, framePathOf } from '@/lib/creative/frames';
 import type { ContentStatus } from '@/types/domain';
 import { decryptToken, type PublishingKeys, type TokenOwner } from './crypto';
 import {
@@ -46,9 +47,21 @@ export type PublishableCreative = {
   width: number | null;
   height: number | null;
   storagePath: string | null;
+  /** The brief carries the frame count of a story sequence (absent: 1 frame). */
+  brief?: { frames?: unknown[] } | null;
 };
 
-export type PublishPlan = { format: PublicationFormat; caption: string | null; creative: PublishableCreative; account: SocialAccount };
+export type PublishPlan = {
+  format: PublicationFormat;
+  caption: string | null;
+  creative: PublishableCreative;
+  account: SocialAccount;
+  /** Image paths to publish, in order: 1, or the screens of a story sequence. */
+  framePaths: string[];
+};
+
+/** Pause between two screens of a story sequence, so they land in order. */
+export const STORY_FRAME_DELAY_MS = 30_000;
 
 const PRESET_OF: Record<PublicationFormat, string> = { feed_image: 'feed_portrait', story_image: 'story' };
 
@@ -90,7 +103,9 @@ export function checkPublishable({
   if (account.status === 'needs_reauth') throw new PublishingError(REAUTH_CODES.includes(account.lastErrorCode as PublishingErrorCode) ? (account.lastErrorCode as PublishingErrorCode) : 'token_expired');
   if (account.expiresAt && new Date(account.expiresAt).getTime() <= now) throw new PublishingError('token_expired');
 
-  return { format, caption: caption.caption, creative, account };
+  const frameCount = format === 'story_image' ? briefFrameCount(creative.brief) : 1;
+  const framePaths = Array.from({ length: frameCount }, (_, index) => framePathOf(creative.storagePath!, index));
+  return { format, caption: caption.caption, creative, account, framePaths };
 }
 
 // -----------------------------------------------------------------------------
@@ -109,7 +124,9 @@ export type PublishingDeps = {
     updateAccount(owner: TokenOwner, update: AccountUpdate): Promise<SocialAccount>;
     /** Progress is written only by the attempt holding the publication's lock token. */
     saveContainer(publication: HeldPublication, containerId: string): Promise<void>;
-    complete(publication: HeldPublication, done: { containerId: string; mediaId: string | null; permalink: string | null; accountName: string; externalAccountId: string }): Promise<Publication>;
+    /** Frames of a story sequence already published (a retry skips them). */
+    saveFrameProgress(publication: HeldPublication, progress: { frameMediaIds: string[]; permalink: string | null }): Promise<void>;
+    complete(publication: HeldPublication, done: { containerId: string; mediaId: string | null; frameMediaIds: string[]; permalink: string | null; accountName: string; externalAccountId: string }): Promise<Publication>;
     fail(publication: HeldPublication, failure: { code: string; message: string }): Promise<void>;
     /** A transient failure that will be tried again (status pending). */
     retryLater(publication: HeldPublication, failure: { code: string; message: string; nextRetryAt: Date }): Promise<void>;
@@ -122,6 +139,8 @@ export type PublishingDeps = {
   signImageUrl(storagePath: string): Promise<string>;
   log(event: 'publication' | 'account', entry: PublishingLogEntry): void;
   now(): Date;
+  /** Pause between story screens (tests inject a no-op). */
+  sleep?(ms: number): Promise<void>;
 };
 
 function ownerOf(account: Pick<SocialAccount, 'id' | 'organizationId'>): TokenOwner {
@@ -217,36 +236,58 @@ export async function runPublication({ publication, plan, creativeOrigin, trigge
       .catch((error: unknown) => console.error('[publishing] could not record the attempt', errorSummary(error)));
   };
 
+  // Story sequence: frames go out one after another, in order, in this same
+  // attempt. Progress is saved after each frame, so a retry (or a recovery
+  // of a stale attempt) skips the screens already published and resumes at
+  // the next one — its saved container is checked first, like a single image.
+  const frameMediaIds = [...(publication.frameMediaIds ?? [])];
+  let permalink = publication.permalink;
+  let recovered = false;
   try {
     const { token } = await readToken(account, deps);
     if (!plan.creative.storagePath) throw new PublishingError('invalid_creative');
-    const imageUrl = await deps.signImageUrl(plan.creative.storagePath);
+    const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    let publishedThisAttempt = 0;
 
-    const result = await deps.adapter.publish(
-      {
-        token,
-        externalAccountId: account.externalAccountId,
-        imageUrl,
-        caption: plan.caption,
-        format: plan.format,
-        existingContainerId: publication.containerId,
-        startedAt: new Date(publication.startedAt ?? started),
-      },
-      {
-        onContainer: async (id) => {
-          containerId = id;
-          await deps.store.saveContainer(publication, id);
+    for (let index = frameMediaIds.length; index < plan.framePaths.length; index++) {
+      if (publishedThisAttempt > 0) await sleep(STORY_FRAME_DELAY_MS);
+      const imageUrl = await deps.signImageUrl(plan.framePaths[index]);
+      const result = await deps.adapter.publish(
+        {
+          token,
+          externalAccountId: account.externalAccountId,
+          imageUrl,
+          caption: plan.caption,
+          format: plan.format,
+          // Only the frame in progress can have a saved container.
+          existingContainerId: index === frameMediaIds.length ? publication.containerId : null,
+          startedAt: new Date(publication.startedAt ?? started),
         },
-        beforePublish: async () => {
-          if (!(await deps.store.stillPublishable(publication))) throw new PublishingError('content_changed');
+        {
+          onContainer: async (id) => {
+            containerId = id;
+            await deps.store.saveContainer(publication, id);
+          },
+          beforePublish: async () => {
+            if (!(await deps.store.stillPublishable(publication))) throw new PublishingError('content_changed');
+          },
         },
-      },
-    );
+      );
+      containerId = result.containerId;
+      recovered = recovered || result.recovered;
+      frameMediaIds.push(result.mediaId ?? '');
+      permalink ??= result.permalink;
+      publishedThisAttempt++;
+      if (index < plan.framePaths.length - 1) {
+        await deps.store.saveFrameProgress(publication, { frameMediaIds: [...frameMediaIds], permalink });
+      }
+    }
 
     const done = {
-      containerId: result.containerId,
-      mediaId: result.mediaId,
-      permalink: result.permalink,
+      containerId: containerId ?? '',
+      mediaId: frameMediaIds.find(Boolean) ?? null,
+      frameMediaIds,
+      permalink,
       accountName: account.accountName,
       externalAccountId: account.externalAccountId,
     };
@@ -258,18 +299,19 @@ export async function runPublication({ publication, plan, creativeOrigin, trigge
       saved = await deps.store.complete(publication, done).catch(() => deps.store.complete(publication, done));
     } catch (saveError) {
       console.error('[publishing] published but could not record it', saveError);
-      deps.log('publication', { ...base, status: 'uncertain', errorCode: 'unexpected', containerId: result.containerId, mediaId: result.mediaId });
+      deps.log('publication', { ...base, status: 'uncertain', errorCode: 'unexpected', containerId: done.containerId, mediaId: done.mediaId });
       await history('uncertain', { errorCode: 'unexpected' });
       return { status: 'uncertain', code: 'unexpected' };
     }
     deps.log('publication', {
       ...base,
       status: 'published',
-      recovered: result.recovered,
+      recovered,
       durationMs: deps.now().getTime() - started,
-      containerId: result.containerId,
-      mediaId: result.mediaId,
-      permalink: result.permalink,
+      containerId: done.containerId,
+      mediaId: done.mediaId,
+      permalink: done.permalink,
+      frames: frameMediaIds.length,
     });
     await history('published');
     return { status: 'published', publication: saved };

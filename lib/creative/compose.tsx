@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { ImageResponse } from 'next/og';
 import sharp, { type OverlayOptions } from 'sharp';
 import { CREATIVE_PRESETS } from './presets';
-import type { CreativeBrief } from './types';
+import type { CreativeBrief, OverlayText } from './types';
 
 export const PREVIEW_WIDTH = 540;
 const FINAL_QUALITY = 90;
@@ -68,10 +68,11 @@ export function headlineSize(text: string, width: number): number {
   return Math.round(width * ratio);
 }
 
-function overlayElement(brief: CreativeBrief) {
+function overlayElement(brief: CreativeBrief, frame: OverlayText) {
   const preset = CREATIVE_PRESETS[brief.preset];
   const { width, height } = preset;
-  const { position, headline, cta } = brief.textOverlay;
+  const { position } = brief.textOverlay;
+  const { headline, body, cta } = frame;
   const zone = position === 'top' ? preset.textZone.top : preset.textZone.bottom;
   const accent = brief.colorPalette[0] ?? NEUTRAL_ACCENT;
   const pad = Math.round(width * 0.075);
@@ -100,6 +101,11 @@ function overlayElement(brief: CreativeBrief) {
       >
         <div style={{ width: Math.round(width * 0.09), height: Math.max(6, Math.round(width * 0.009)), borderRadius: 999, background: accent, marginBottom: Math.round(size * 0.45) }} />
         <div style={{ display: 'flex', color: '#ffffff', fontSize: size, fontWeight: 700, lineHeight: 1.1, letterSpacing: '-0.01em' }}>{headline}</div>
+        {body && (
+          <div style={{ display: 'flex', marginTop: Math.round(size * 0.42), color: 'rgba(255,255,255,0.92)', fontSize: Math.round(width * 0.042), fontWeight: 500, lineHeight: 1.28 }}>
+            {body}
+          </div>
+        )}
         {cta && (
           <div style={{ display: 'flex', marginTop: Math.round(size * 0.5) }}>
             <div
@@ -123,9 +129,9 @@ function overlayElement(brief: CreativeBrief) {
 }
 
 /** Transparent PNG with the overlay text (and its scrim) at the preset size. */
-async function renderOverlay(brief: CreativeBrief): Promise<Buffer> {
+async function renderOverlay(brief: CreativeBrief, frame: OverlayText): Promise<Buffer> {
   const { width, height } = CREATIVE_PRESETS[brief.preset];
-  const response = new ImageResponse(overlayElement(brief), { width, height, fonts: await loadFonts() });
+  const response = new ImageResponse(overlayElement(brief, frame), { width, height, fonts: await loadFonts() });
   return Buffer.from(await response.arrayBuffer());
 }
 
@@ -150,7 +156,16 @@ async function placeLogo(logo: Buffer, brief: CreativeBrief): Promise<OverlayOpt
   return { input, left, top };
 }
 
-export type ComposedCreative = { final: Buffer; base: Buffer; preview: Buffer; width: number; height: number; byteSize: number };
+export type ComposedCreative = {
+  /** One final image per frame (1, or the screens of a story sequence), in order. */
+  finals: Buffer[];
+  previews: Buffer[];
+  base: Buffer;
+  width: number;
+  height: number;
+  /** Size of the first final (the file content_creatives.byte_size records). */
+  byteSize: number;
+};
 
 /**
  * Builds the files of a version. `image` is the generated image (any format
@@ -166,17 +181,29 @@ export async function composeCreative({ image, brief, logo }: { image: Buffer; b
     .jpeg({ quality: 92 })
     .toBuffer();
 
-  const layers: OverlayOptions[] = [];
-  if (brief.textOverlay.mode !== 'none' && brief.textOverlay.headline) layers.push({ input: await renderOverlay(brief), left: 0, top: 0 });
-  if (logo && brief.logoUsage === 'corner') layers.push(await placeLogo(logo, brief));
+  // One base image, one overlay per frame: a story sequence keeps the same
+  // scene across its screens, only the text changes.
+  const frames: OverlayText[] =
+    brief.frames && brief.frames.length > 1
+      ? brief.frames
+      : [{ headline: brief.textOverlay.headline, body: null, cta: brief.textOverlay.cta }];
+  const logoLayer = logo && brief.logoUsage === 'corner' ? await placeLogo(logo, brief) : null;
 
-  const final = await sharp(base)
-    .composite(layers)
-    .toColourspace('srgb')
-    .withIccProfile('srgb')
-    .jpeg({ quality: FINAL_QUALITY, chromaSubsampling: '4:4:4' })
-    .toBuffer();
-  const preview = await sharp(final).resize({ width: PREVIEW_WIDTH }).jpeg({ quality: 80 }).toBuffer();
+  const finals: Buffer[] = [];
+  const previews: Buffer[] = [];
+  for (const frame of frames) {
+    const layers: OverlayOptions[] = [];
+    if (brief.textOverlay.mode !== 'none' && frame.headline) layers.push({ input: await renderOverlay(brief, frame), left: 0, top: 0 });
+    if (logoLayer) layers.push(logoLayer);
+    const final = await sharp(base)
+      .composite(layers)
+      .toColourspace('srgb')
+      .withIccProfile('srgb')
+      .jpeg({ quality: FINAL_QUALITY, chromaSubsampling: '4:4:4' })
+      .toBuffer();
+    finals.push(final);
+    previews.push(await sharp(final).resize({ width: PREVIEW_WIDTH }).jpeg({ quality: 80 }).toBuffer());
+  }
 
-  return { final, base, preview, width, height, byteSize: final.length };
+  return { finals, previews, base, width, height, byteSize: finals[0].length };
 }

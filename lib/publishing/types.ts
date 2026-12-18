@@ -69,6 +69,13 @@ export type Publication = {
   completedAt: string | null;
   containerId: string | null;
   mediaId: string | null;
+  /**
+   * Media ids of the frames already published, in order (story sequence).
+   * Progress is saved after each frame so a retry never republishes a
+   * screen that already went out. Empty for single-image publications
+   * until they complete.
+   */
+  frameMediaIds: string[];
   permalink: string | null;
   accountName: string | null;
   externalAccountId: string | null;

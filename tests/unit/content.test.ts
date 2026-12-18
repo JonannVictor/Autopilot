@@ -101,7 +101,12 @@ function piece(slot: { slot: number; format: string }, overrides: Partial<Conten
     concept: `Explicar ${w} de um jeito simples.`,
     title: `Guia de ${w} para ${a}`,
     caption: slot.format === 'story' ? '' : `Você sabia que ${w} faz diferença?\n\nComente sua dúvida.`,
-    script: slot.format === 'post' ? '' : `Pergunta sobre ${w}: responda ao story ou chame no Direct.`,
+    script:
+      slot.format === 'post'
+        ? ''
+        : slot.format === 'story'
+          ? `Quem cuida de ${w} conhece essa situação.\n---\nO ponto que muda o resultado é organizar ${w} antes de divulgar.\n---\nComo está ${w} aí hoje? Responde ao story ou chama no Direct.`
+          : `Cena 1 (0-3s): abertura sobre ${w} | Fala: olha isso | Texto na tela: ${w}`,
     cta: 'Comente sua dúvida',
     visualBrief: 'Foto clara, luz natural.',
     ...overrides,
@@ -404,12 +409,15 @@ describe('validateContentBatch', () => {
     const { drafts, warnings } = validateContentBatch(
       [
         piece({ slot: 1, format: 'post' }, { title: 'O milagre da pele perfeita' }),
-        piece({ slot: 2, format: 'story' }, { script: 'Tela 1: Um tratamento que é quase um MILAGRE. Veja por quê.\nTela 2: agende' }),
+        piece(
+          { slot: 2, format: 'story' },
+          { script: 'Um tratamento que é quase um MILAGRE. Veja por quê.\n---\nA rotina certa começa com uma avaliação.\n---\nQuer saber a tua? Responde ao story.' },
+        ),
       ],
       validation(slots),
     );
     expect(drafts.map((d) => d.slot)).toEqual([2]);
-    expect(drafts[0].script).toBe('Tela 1: Veja por quê.\nTela 2: agende');
+    expect(drafts[0].script).toBe('Veja por quê.\n---\nA rotina certa começa com uma avaliação.\n---\nQuer saber a tua? Responde ao story.');
     expect(drafts[0].warnings).toContain('Trechos com palavras proibidas do Brand Brain foram removidos.');
     expect(warnings).toContain('1 conteúdo usava palavras proibidas e foi descartado.');
   });
@@ -420,14 +428,20 @@ describe('validateContentBatch', () => {
         piece({ slot: 1, format: 'post' }, { title: 'Black friday: 50% off em tudo' }),
         piece(
           { slot: 2, format: 'story' },
-          { script: 'Tela 1: Hoje tem desconto de 30%!\nTela 2: Atendemos das 9h às 20h.\nTela 3: Vem conhecer', cta: 'Ligue (81) 3333-4444' },
+          {
+            script:
+              'Hoje tem desconto de 30%! A avaliação mostra o que a tua pele precisa.\n---\nAtendemos das 9h às 20h. O protocolo é montado pra ti.\n---\nVem conhecer: chama no Direct.',
+            cta: 'Ligue (81) 3333-4444',
+          },
         ),
         piece({ slot: 3, format: 'reel' }, { caption: 'Limpeza de pele por R$ 150. Resultado garantido.' }),
       ],
       validation(slots),
     );
     expect(drafts.map((d) => d.slot)).toEqual([2, 3]);
-    expect(drafts[0].script).toBe('Tela 3: Vem conhecer');
+    expect(drafts[0].script).toBe(
+      'A avaliação mostra o que a tua pele precisa.\n---\nO protocolo é montado pra ti.\n---\nVem conhecer: chama no Direct.',
+    );
     expect(drafts[0].cta).toBeNull();
     expect(drafts[0].warnings[0]).toMatch(/informação não confirmada no Brand Brain \(.*promoção.*horário.*contato/);
     expect(drafts[1].caption).toBe('Limpeza de pele por R$ 150.');
@@ -714,5 +728,44 @@ describe('toContentItem', () => {
     expect(item.generation).toMatchObject({ provider: 'openai', batchId: 'b1', slot: 2, warnings: ['Aviso'], editedAt: null });
     expect(toContentItem({ ...row, objective: 'weird', generation_meta: [] }).objective).toBeNull();
     expect(toContentItem({ ...row, generation_meta: { source: 'manual' } }).generation).toBeNull();
+  });
+});
+
+describe('validateContentBatch: story sequence format', () => {
+  const storySlots = [slot(1, 'story'), slot(2, 'story', 'Bastidores'), slot(3, 'story', 'Conversão'), slot(4, 'story', 'Educação')];
+  const valid =
+    'Quem agenda pelo WhatsApp conhece essa correria.\n---\nCom agendamento online, o cliente escolhe o horário sozinho e tu só confirma.\n---\nHoje tu agenda como? Responde ao story ou chama no Direct.';
+
+  it('keeps a 3-screen informative story, normalized', () => {
+    const { drafts } = validateContentBatch([piece({ slot: 1, format: 'story' }, { script: valid })], validation(storySlots));
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].script).toBe(valid);
+  });
+
+  it('drops the old single generic question, sticker asks and a missing reply CTA', () => {
+    const { drafts, dropped } = validateContentBatch(
+      [
+        piece({ slot: 1, format: 'story' }, { script: 'Qual tarefa tua ferramenta atual não atende? Responde ao story.' }),
+        piece(
+          { slot: 2, format: 'story' },
+          { script: 'Contexto da dor aqui.\n---\nInformação de valor aqui.\n---\nResponde na enquete aqui embaixo.' },
+        ),
+        piece(
+          { slot: 3, format: 'story' },
+          { script: 'Contexto da dor aqui.\n---\nInformação de valor aqui.\n---\nE é isso por hoje, até amanhã.' },
+        ),
+        piece({ slot: 4, format: 'story' }, { script: valid }),
+      ],
+      validation(storySlots),
+    );
+    expect(drafts.map((d) => d.slot)).toEqual([4]);
+    expect(dropped.incomplete).toBe(3);
+  });
+
+  it('screens of one story are one piece: repetition compares pieces, never screen against screen', () => {
+    // All 3 screens talk about the same topic on purpose; the piece survives.
+    const { drafts, dropped } = validateContentBatch([piece({ slot: 1, format: 'story' }, { script: valid })], validation(storySlots));
+    expect(drafts).toHaveLength(1);
+    expect(dropped.repeated).toBe(0);
   });
 });

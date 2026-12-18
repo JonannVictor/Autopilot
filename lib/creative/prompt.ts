@@ -98,6 +98,8 @@ export function buildBriefUserMessage({ context, content, plan }: { context: Bra
     imageFormat: CREATIVE_PRESETS[plan.preset].label,
     aspectRatio: plan.aspectRatio,
     overlay: plan.overlay,
+    // Story sequence: the same image carries one text per screen (frames).
+    frames: plan.frames.length > 1 ? plan.frames.length : undefined,
     brandColors: plan.brandColors,
     hasLogo: Boolean(plan.logoUrl),
   };

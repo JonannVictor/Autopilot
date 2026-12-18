@@ -238,6 +238,7 @@ function publication(overrides: Partial<Publication> = {}): Publication {
     completedAt: null,
     containerId: null,
     mediaId: null,
+    frameMediaIds: [],
     permalink: null,
     accountName: null,
     externalAccountId: null,
@@ -628,6 +629,9 @@ function memoryDeps(fakeAdapter: Partial<PublishingAdapter>, options: { tokenIss
       saveContainer: async (_held, containerId) => {
         state.publication = { ...state.publication, containerId };
       },
+      saveFrameProgress: async (_held, progress) => {
+        state.publication = { ...state.publication, frameMediaIds: progress.frameMediaIds, permalink: progress.permalink, containerId: null };
+      },
       complete: async (_held, done) => {
         if (options.completeFails) throw new Error('db down');
         state.publication = { ...state.publication, ...done, status: 'published', completedAt: new Date(NOW).toISOString() };
@@ -800,5 +804,106 @@ describe('accounts', () => {
 
     const other = memoryDeps({ verify: async () => ({ externalAccountId: '999', accountName: 'other', accountType: 'BUSINESS' }) });
     expect(await verifyAccount(other.state.account, other.deps)).toMatchObject({ ok: false, code: 'token_expired' });
+  });
+});
+
+describe('runPublication: story sequence', () => {
+  const storyPlan = () =>
+    checkPublishable({
+      content: { ...content, format: 'story', caption: null },
+      creative: {
+        ...creative,
+        preset: 'story',
+        width: 1008,
+        height: 1792,
+        brief: { frames: [{ headline: 'a' }, { headline: 'b' }, { headline: 'c' }] },
+      },
+      account: account(),
+      existing: null,
+      now: NOW,
+    });
+
+  it('plans the 3 frame paths in order for a story sequence, 1 otherwise', () => {
+    expect(storyPlan().framePaths).toEqual([
+      `${ORG}/${content.id}/v1-x.jpg`,
+      `${ORG}/${content.id}/v1-x-f2.jpg`,
+      `${ORG}/${content.id}/v1-x-f3.jpg`,
+    ]);
+    expect(plan().framePaths).toEqual([creative.storagePath]);
+  });
+
+  it('publishes the screens in order, saving progress after each frame', async () => {
+    const published: string[] = [];
+    let counter = 0;
+    const { deps, state } = memoryDeps({
+      publish: async (input, publishHooks) => {
+        counter++;
+        await publishHooks.onContainer(`c${counter}`);
+        await publishHooks.beforePublish();
+        published.push(input.imageUrl);
+        return { containerId: `c${counter}`, mediaId: `m${counter}`, permalink: `https://www.instagram.com/stories/x/${counter}/`, recovered: false };
+      },
+    });
+    deps.signImageUrl = async (path) => `https://storage.example/${path}`;
+    const sleep = vi.fn(async () => undefined);
+    deps.sleep = sleep;
+    state.publication = publication({ format: 'story_image' });
+
+    const result = await runPublication({ publication: state.publication, plan: storyPlan(), creativeOrigin: { provider: null, model: null } }, deps);
+
+    expect(result.status).toBe('published');
+    expect(published).toEqual([
+      `https://storage.example/${ORG}/${content.id}/v1-x.jpg`,
+      `https://storage.example/${ORG}/${content.id}/v1-x-f2.jpg`,
+      `https://storage.example/${ORG}/${content.id}/v1-x-f3.jpg`,
+    ]);
+    expect(sleep).toHaveBeenCalledTimes(2);
+    expect(state.publication).toMatchObject({
+      status: 'published',
+      mediaId: 'm1',
+      frameMediaIds: ['m1', 'm2', 'm3'],
+      permalink: 'https://www.instagram.com/stories/x/1/',
+    });
+  });
+
+  it('resumes after a failure without republishing screens already out', async () => {
+    let failSecond = true;
+    const published: string[] = [];
+    let counter = 0;
+    const { deps, state } = memoryDeps({
+      publish: async (input, publishHooks) => {
+        counter++;
+        await publishHooks.onContainer(`c${counter}`);
+        await publishHooks.beforePublish();
+        if (failSecond && input.imageUrl.includes('-f2')) throw new PublishingError('meta_error', { retryable: true });
+        published.push(input.imageUrl);
+        return { containerId: `c${counter}`, mediaId: `m${counter}`, permalink: null, recovered: false };
+      },
+    });
+    deps.signImageUrl = async (path) => `https://storage.example/${path}`;
+    deps.sleep = async () => undefined;
+    state.publication = publication({ format: 'story_image' });
+    const retry = () => new Date(NOW + 120_000);
+
+    const first = await runPublication(
+      { publication: state.publication, plan: storyPlan(), creativeOrigin: { provider: null, model: null }, trigger: 'scheduled', retry },
+      deps,
+    );
+    expect(first.status).toBe('retry_scheduled');
+    // Screen 1 went out and its progress was saved before screen 2 failed.
+    expect(state.publication.frameMediaIds).toEqual(['m1']);
+    expect(published).toHaveLength(1);
+
+    failSecond = false;
+    state.publication = { ...state.publication, status: 'publishing', containerId: null };
+    const second = await runPublication(
+      { publication: state.publication, plan: storyPlan(), creativeOrigin: { provider: null, model: null }, trigger: 'retry', retry },
+      deps,
+    );
+    expect(second.status).toBe('published');
+    // Only screens 2 and 3 were published in the retry, in order.
+    expect(published.map((url) => url.split('/').pop())).toEqual(['v1-x.jpg', 'v1-x-f2.jpg', 'v1-x-f3.jpg']);
+    expect(state.publication.frameMediaIds).toHaveLength(3);
+    expect(state.publication.mediaId).toBe('m1');
   });
 });
